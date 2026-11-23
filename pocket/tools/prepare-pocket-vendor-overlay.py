@@ -79,6 +79,11 @@ v13 also keeps stock's encrypted /data (file-based encryption v2, inlinecrypt, k
 on /metadata), without checkpoint=block and resize. The unsupported trigger in trustkernel.rc
 stays but is never used with encryption on.
 
+v14 is v13 without the rc lines that only made boot denials on Android 16 (evidence/boot-denials-20261121.md):
+the mtkpower rc `on boot` block that uses ${dev.mnt.part.data}, the /data/vendor_de/md mkdir in init.cccifsd.rc,
+and the /data/vendor_de/meta and /data/system/nfc mkdirs in init.mt6771.rc. The vendor CIL gets a dontaudit
+for nfc searching nfc_vendor_data_file and the 5.10 UFS vpd_pg80 sysfs_vpd label. `--replace` rebuilds v14 like v13.
+
 Inputs are never modified. Output is private and refuses to overwrite.
 """
 import pocket_paths
@@ -105,7 +110,7 @@ STOCK_VENDOR_MAY_SHA256 = 'a397641c6e621449816d625dc0f25476dddcd4286fa596065946c
 
 def stock_vendor_for(version):
     """Default stock image path and pinned SHA256 for an overlay version."""
-    return (STOCK_VENDOR_MAY, STOCK_VENDOR_MAY_SHA256) if version in ('v12', 'v13') else (STOCK_VENDOR, STOCK_VENDOR_SHA256)
+    return (STOCK_VENDOR_MAY, STOCK_VENDOR_MAY_SHA256) if version in ('v12', 'v13', 'v14') else (STOCK_VENDOR, STOCK_VENDOR_SHA256)
 POLICY_INSTALL = ROOT / 'artifacts/m2/policy/source-contract-real-product-v14/install'
 POLICY_HANDOFF = ROOT / 'evidence/kernel-upgrade/policy-source/source-port-handoff.json'
 RAMDISK_FSTAB = pocket_paths.DEVICE_TREE / 'rootdir/etc/fstab.mt6771'
@@ -115,8 +120,8 @@ HOST_BIN = BOSTON / 'out/host/linux-x86/bin'
 AVBTOOL = ROOT / 'tools/avbtool.py'
 OVERLAY_DIR = pocket_paths.private_vendor_overlay()
 VERSION = 'v6'
-VERSIONS = ('v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13')
-REPLACEABLE = ('v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13')
+VERSIONS = ('v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
+REPLACEABLE = ('v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
 OUTPUT = OVERLAY_DIR / VERSION
 COMPOSITION_TOOL = ROOT / 'tools/check-pocket-product-composition.py'
 COMPOSITION_RECORD = ROOT / 'evidence/kernel-upgrade/policy-source/product-composition-20261030.json'
@@ -780,6 +785,44 @@ def overlay_file_contexts(stock_text, m7=False, cam=False):
     return stock_text + '\n'.join(added) + '\n', {'added': added}
 
 
+# v14: rc lines that only made boot denials (evidence/boot-denials-20261121.md).
+CCCIFSD_RC = '/etc/init/init.cccifsd.rc'
+MTKPOWER_RC = '/etc/init/vendor.mediatek.hardware.mtkpower@1.0-init.rc'
+BOOT_INIT_DROP = ['    mkdir /data/system/nfc 0770 nfc nfc',
+                  '    mkdir /data/vendor_de/meta 0770 system system',
+                  '    mkdir /data/vendor_de/meta/mddb 0770 system system']
+BOOT_CCCI_DROP = ['    mkdir /data/vendor_de/md 0770 system radio',
+                  '    restorecon /data/vendor_de/md']
+BOOT_MTKPOWER_DROP = ['on boot',
+                      '#filesystem tune entry for data partition',
+                      '    chown system system /sys/fs/ext4/${dev.mnt.part.data}/disable_barrier',
+                      '    chmod 660 /sys/fs/f2fs/${dev.mnt.part.data}/current_flush_merge',
+                      '    chown system system /sys/fs/f2fs/${dev.mnt.part.data}/current_flush_merge']
+BOOT_CIL_ADDED = [
+    '; Pocket overlay v14 (evidence/boot-denials-20261121.md)',
+    '; 5.10 UFS host path for the stock vpd_pg80 label (aee_aedv reads it)',
+    '(genfscon sysfs /devices/platform/11270000.ufshci/host0/target0:0:0/0:0:0:0/vpd_pg80 (u object_r sysfs_vpd ((s0) (s0))))',
+    '; libnfc-nci probes /data/vendor/nfc/libnfc-nci-update.conf, which is optional',
+    '(dontaudit nfc_30_0 nfc_vendor_data_file (dir (search)))']
+
+
+def drop_lines(text, drop, name):
+    """Remove each listed line, which must be in the file exactly once (v14)."""
+    lines = text.split('\n')
+    hits = [[i for i, l in enumerate(lines) if l == d] for d in drop]
+    if any(len(h) != 1 for h in hits):
+        raise SystemExit(f'{name} has not exactly one of each line to drop')
+    gone = {h[0] for h in hits}
+    return '\n'.join(l for i, l in enumerate(lines) if i not in gone), {'lines': sorted(i + 1 for i in gone), 'removed': drop}
+
+
+def overlay_boot_policy(text):
+    """Append the v14 CIL lines to the vendor CIL, which must not have them yet."""
+    if not text.endswith('\n') or any(l in text.split('\n') for l in BOOT_CIL_ADDED):
+        raise SystemExit('vendor CIL is not the expected file for the v14 lines')
+    return text + '\n'.join(BOOT_CIL_ADDED) + '\n', {'added': BOOT_CIL_ADDED}
+
+
 def overlay_stune(text):
     """Drop the schedtune writes from init.mt6771.rc (v9)."""
     lines = text.split('\n')
@@ -991,15 +1034,15 @@ def main():
     if replacing and (args.version not in REPLACEABLE or args.output != OVERLAY_DIR / args.version):
         raise SystemExit(f'--replace only rebuilds {", ".join(REPLACEABLE)} in {OVERLAY_DIR}')
     if args.output.exists() and not replacing:
-        raise SystemExit(f'{args.output} exists; refusing to overwrite (v5 to v13 take --replace)')
-    v5 = args.version in ('v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13')
+        raise SystemExit(f'{args.output} exists; refusing to overwrite (v5 to v14 take --replace)')
+    v5 = args.version in ('v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
     mods, symvers_sha = connectivity_modules() if v5 else ({}, None)
     if sha256(args.stock_vendor) != stock_sha:
         raise SystemExit('stock vendor image hash differs from the pinned image')
     handoff = json.loads(args.policy_handoff.read_text())
     if replacing:
         shutil.rmtree(args.output)
-    v2 = args.version in ('v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13')
+    v2 = args.version in ('v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
     out = args.output
     work = out / 'work'
     work.mkdir(parents=True)
@@ -1033,20 +1076,24 @@ def main():
     stock_fstab = dump(fs, FSTAB, stock_dir / 'fstab.mt6771').decode()
     stock_init = dump(fs, INIT_RC, stock_dir / 'init.mt6771.rc').decode()
     new_fstab, fstab_edits = overlay_fstab(stock_fstab, args.ramdisk_fstab.read_text(),
-                                             unencrypted=v2 and args.version != 'v13',
-                                             encrypted=args.version == 'v13')
+                                             unencrypted=v2 and args.version not in ('v13', 'v14'),
+                                             encrypted=args.version in ('v13', 'v14'))
     new_init, init_edit = overlay_init(stock_init)
-    v9 = args.version in ('v9', 'v10', 'v11', 'v12', 'v13')
-    v10 = args.version in ('v10', 'v11', 'v12', 'v13')
-    v11 = args.version in ('v11', 'v12', 'v13')
+    v9 = args.version in ('v9', 'v10', 'v11', 'v12', 'v13', 'v14')
+    v10 = args.version in ('v10', 'v11', 'v12', 'v13', 'v14')
+    v11 = args.version in ('v11', 'v12', 'v13', 'v14')
     cam = camera_shim() if v11 else {}
     cam_rc_edit = None
-    v13 = args.version == 'v13'
+    v13 = args.version in ('v13', 'v14')
+    v14 = args.version == 'v14'
     teed = teed_shim() if v13 else None
     teed_edit = None
     stune_edit = fg_edit = fc_edit = m3_edit = hws_edit = None
     if v9:
         new_init, stune_edit = overlay_stune(new_init)
+    boot_init_edit = boot_ccci_edit = boot_mtkpower_edit = boot_cil_edit = None
+    if v14:
+        new_init, boot_init_edit = drop_lines(new_init, BOOT_INIT_DROP, 'init.mt6771.rc')
     stock_usb = dump(fs, USB_RC, stock_dir / 'init.mt6771.usb.rc').decode()
     new_usb, usb_edit = overlay_usb(stock_usb)
     (overlay / 'etc/init/hw/init.mt6771.usb.rc').write_text(new_usb)
@@ -1056,21 +1103,21 @@ def main():
         new_tk, tk_edit = overlay_trustkernel(stock_tk)
         (overlay / 'etc/init/trustkernel.rc').write_text(new_tk)
     manifest_edit = km_rc_edit = fr_rc_edit = codecs_edit = None
-    if args.version in ('v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13'):
+    if args.version in ('v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14'):
         (overlay / 'etc/vintf').mkdir(parents=True)
         stock_manifest = dump(fs, VINTF_MANIFEST, stock_dir / 'manifest.xml').decode()
-        new_manifest, manifest_edit = (overlay_manifest_keep_km if args.version in ('v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13') else overlay_manifest)(stock_manifest)
+        new_manifest, manifest_edit = (overlay_manifest_keep_km if args.version in ('v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14') else overlay_manifest)(stock_manifest)
         (overlay / 'etc/vintf/manifest.xml').write_text(new_manifest)
     if args.version in ('v3', 'v4', 'v5'):
         stock_km = dump(fs, KM_RC, stock_dir / KM_RC.rsplit('/', 1)[1]).decode()
         new_km, km_rc_edit = overlay_km_rc(stock_km)
         (overlay / 'etc/init' / KM_RC.rsplit('/', 1)[1]).write_text(new_km)
-    if args.version in ('v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13'):
+    if args.version in ('v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14'):
         stock_fr = dump(fs, FR_RC, stock_dir / FR_RC.rsplit('/', 1)[1]).decode()
         new_fr, fr_rc_edit = overlay_fr_rc(stock_fr)
         (overlay / 'etc/init' / FR_RC.rsplit('/', 1)[1]).write_text(new_fr)
     build_prop_edit = None
-    if args.version in ('v8', 'v9', 'v10', 'v11', 'v12', 'v13'):
+    if args.version in ('v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14'):
         new_prop, build_prop_edit = overlay_build_prop(dump(fs, BUILD_PROP, stock_dir / 'build.prop').decode())
         (overlay / 'build.prop').write_text(new_prop)
     if v9:
@@ -1080,7 +1127,7 @@ def main():
         (overlay / 'etc/selinux/vendor_file_contexts').write_text(new_fc)
         new_hws, hws_edit = overlay_hwservice_contexts(dump(fs, HWSERVICE_CONTEXTS, stock_dir / 'vendor_hwservice_contexts').decode())
         (overlay / 'etc/selinux/vendor_hwservice_contexts').write_text(new_hws)
-    if args.version in ('v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13'):
+    if args.version in ('v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14'):
         name = CODECS_XML.rsplit('/', 1)[1]
         new_codecs, codecs_edit = overlay_codecs(dump(fs, CODECS_XML, stock_dir / name).decode())
         (overlay / 'etc' / name).write_text(new_codecs)
@@ -1090,6 +1137,13 @@ def main():
         for path, c in cam.items():
             (overlay / path.lstrip('/')).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(c['path'], overlay / path.lstrip('/'))
+    if v14:
+        new_ccci, boot_ccci_edit = drop_lines(dump(fs, CCCIFSD_RC, stock_dir / CCCIFSD_RC.rsplit('/', 1)[1]).decode(),
+                                              BOOT_CCCI_DROP, 'init.cccifsd.rc')
+        (overlay / 'etc/init' / CCCIFSD_RC.rsplit('/', 1)[1]).write_text(new_ccci)
+        new_mp, boot_mtkpower_edit = drop_lines(dump(fs, MTKPOWER_RC, stock_dir / MTKPOWER_RC.rsplit('/', 1)[1]).decode(),
+                                                BOOT_MTKPOWER_DROP, 'the mtkpower rc')
+        (overlay / 'etc/init' / MTKPOWER_RC.rsplit('/', 1)[1]).write_text(new_mp)
     if v13:
         patched, teed_edit = overlay_teed(dump(fs, TEED, stock_dir / 'teed'))
         (overlay / 'bin').mkdir(parents=True, exist_ok=True)
@@ -1121,6 +1175,8 @@ def main():
         new_cil, fm_policy_edit = overlay_fm_policy(pruned['vendor_sepolicy.cil'].decode())
         if v9:
             new_cil, m3_edit = overlay_m3_policy(new_cil, m7=v10)
+        if v14:
+            new_cil, boot_cil_edit = overlay_boot_policy(new_cil)
         (overlay / 'etc/selinux/vendor_sepolicy.cil').write_text(new_cil)
         (overlay / 'lib/modules').mkdir(parents=True)
         for m, mod in mods.items():
@@ -1156,6 +1212,9 @@ def main():
         replace.append((BUILD_PROP, overlay / 'build.prop', BUILD_PROP))
     if cam_rc_edit:
         replace.append((CAM_RC, overlay / 'etc/init' / CAM_RC.rsplit('/', 1)[1], CAM_RC))
+    if boot_ccci_edit:
+        replace.append((CCCIFSD_RC, overlay / 'etc/init' / CCCIFSD_RC.rsplit('/', 1)[1], CCCIFSD_RC))
+        replace.append((MTKPOWER_RC, overlay / 'etc/init' / MTKPOWER_RC.rsplit('/', 1)[1], MTKPOWER_RC))
     if teed_edit:
         replace.append((TEED, overlay / 'bin/teed', TEED))
     replace += [(f'{SELINUX}/{n}', overlay / 'etc/selinux' / n, f'{SELINUX}/{n}') for n in plan['replace']]
@@ -1164,7 +1223,7 @@ def main():
     add += [(path, overlay / path.lstrip('/'), c['metadata_from']) for path, c in cam.items()]
     if teed:
         add.append((TEED_SHIM, overlay / TEED_SHIM.lstrip('/'), teed['metadata_from']))
-    remove = [f'{SELINUX}/{n}' for n in plan['remove']] + ([POWER_VINTF] if args.version in ('v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13') else [])
+    remove = [f'{SELINUX}/{n}' for n in plan['remove']] + ([POWER_VINTF] if args.version in ('v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14') else [])
     refs = sorted({r for _, _, r in replace + add})
     before = stat_paths(fs, refs + remove)
     if any(v is None for v in before.values()):
@@ -1255,6 +1314,10 @@ def main():
         'fuelgauged_rc_edit': fg_edit,
         'camera_rc_edit': cam_rc_edit,
         'teed_edit': teed_edit,
+        'boot_init_edit': boot_init_edit,
+        'boot_cccifsd_rc_edit': boot_ccci_edit,
+        'boot_mtkpower_rc_edit': boot_mtkpower_edit,
+        'boot_cil_edit': boot_cil_edit,
         'teed_shim': {k: (str(v) if k == 'path' else v) for k, v in teed.items()} if teed else None,
         'camera_shim': {p: {k: (str(v) if k == 'path' else v) for k, v in c.items()} for p, c in cam.items()},
         'modules': {m: {k: (str(v) if k == 'path' else v) for k, v in i.items()} for m, i in mods.items()},

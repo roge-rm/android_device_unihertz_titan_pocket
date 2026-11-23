@@ -73,6 +73,11 @@ def command(targets,probe=False):
  check_override(health,'lineage-sdk','lineage-health-patch.json','tools/stage-pocket-lineage-health.py')
  for item in sorted(health.rglob('*')):
   if item.is_file():args.extend(['--ro-bind',str(item),str(view/'lineage-sdk'/item.relative_to(health))])
+ # Keyguard PIN takes the keyboard's digits, from tools/stage-pocket-keyguard-pin.py.
+ pin=ROOT/'artifacts/build-overrides/frameworks-base-systemui'
+ check_override(pin,'frameworks/base','keyguard-pin-patch.json','tools/stage-pocket-keyguard-pin.py')
+ for item in sorted(pin.rglob('*')):
+  if item.is_file():args.extend(['--ro-bind',str(item),str(view/'frameworks/base'/item.relative_to(pin))])
  # Audio policy swaps the vendor Bluetooth module for sysbta, from tools/stage-pocket-audiopolicy.py.
  audiopolicy=ROOT/'artifacts/build-overrides/frameworks-av'
  check_override(audiopolicy,'frameworks/av','audiopolicy-patch.json','tools/stage-pocket-audiopolicy.py')

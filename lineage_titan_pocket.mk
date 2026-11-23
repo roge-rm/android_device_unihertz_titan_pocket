@@ -34,6 +34,8 @@ PRODUCT_PACKAGES += android.hardware.power-service.pocket
 PRODUCT_PACKAGES += vendor.lineage.health-service.pocket
 # OCV run logger for the battery gauge, off until persist.vendor.pocket.battlog=1.
 PRODUCT_PACKAGES += pocket_battlog
+# Keeps Magisk root through OTAs (magisk/, ota/pocket_magisk.sh).
+PRODUCT_PACKAGES += pocket-magisk-stash
 # Keyboard touchpad swipe scroll, off until persist.sys.pocket.pad_scroll=1.
 PRODUCT_PACKAGES += pocket_padd
 # Keyboard light, FUNC1/FUNC2 presses and the pad key guard in system_server (patches/android/0004).

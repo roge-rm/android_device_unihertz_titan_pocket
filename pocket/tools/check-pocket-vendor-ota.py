@@ -15,6 +15,8 @@ vendor trees dumped from images, with the image's real free blocks and inodes:
     with nothing written
   - the May vendor with the apply stopped part way, at several points: a second apply must
     finish the job
+  - the script empties ext4's reserved pool after mounting and plans from f_bavail, and with
+    the pool left in place (statfs then shows the May vendor with no room) check refuses
 Each run's writes, renames and removes are replayed with debugfs on a copy of the image it
 started from, so the space plan is tried against the real allocator, then e2fsck -fn must
 pass and the replayed files must have the overlay hashes. Owner, mode and label come from
@@ -37,7 +39,7 @@ VO = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VO)
 OV = VO.OV
 BULK = OV.BULK
-OTA = BULK / 'product-out/target/product/titan_pocket/lineage_titan_pocket-ota.zip'
+OTA = BULK / 'release-signed/lineage_titan_pocket-signed-ota.zip'
 JANUARY = OV.STOCK_VENDOR
 TOYBOX = OV.HOST_BIN / 'toybox'
 DEVICE = pocket_paths.DEVICE_TREE / 'ota'
@@ -196,6 +198,29 @@ def free_of(image):
     return blocks, inodes
 
 
+def kernel_pool(image):
+    """ext4's reserved pool on a mount of image: 2% of the blocks, at most 4096 (ext4_set_resv_clusters)."""
+    out = dict(OV.debugfs(image, ['stats']))['stats']
+    return min(int(re.search(r'^Block count:\s+(\d+)', out, re.M)[1]) // 50, 4096)
+
+
+def pool_checks(script):
+    """The script must empty the pool on the mount it writes to, and count only blocks statfs says it may use."""
+    text = script.read_text()
+    mount = text.index('mount -t ext4')
+    empty = re.search(r'pool="/sys/fs/ext4/\$\{DEV##\*/\}/reserved_clusters"\n\s*\{ echo 0 > "\$pool"', text)
+    if not empty or empty.start() < mount or empty.start() > text.index('\nhash_of()'):
+        fail('pocket_vendor.sh does not empty the ext4 reserved pool after mounting vendor')
+    free = re.search(r'^free_counts\(\) \{.*?^\}', text, re.S | re.M)[0]
+    if 'stat -f -c %a' not in free or 'stat -f -c %f' in free:
+        fail('free_counts must read f_bavail (%a), not f_bfree (%f)')
+    # /proc/mounts may name the device dm-N (the resolved $DEV) or its mapper path ($TARGET).
+    unmount = re.search(r'^\s*for m in \$\(grep (.*?) /proc/mounts', text, re.M)
+    if not unmount or '"^$DEV "' not in unmount[1] or '"^$TARGET "' not in unmount[1]:
+        fail('the earlier-mount unmount must match both the dm-N and the mapper name of the vendor device')
+    return {'pool_emptied_after_mount': True, 'free_from': 'f_bavail', 'unmount_matches': 'dm-N and mapper names'}
+
+
 def replay(runner, entries, image, ops, existing):
     """Do the script's writes, renames and removes with debugfs on image.
 
@@ -321,6 +346,7 @@ def main():
             fail(f'{s} in the OTA differs from the device tree')
     manifest = json.loads((payload / 'manifest.json').read_text())
     payload_checks(payload, manifest, results)
+    results['reserved_pool'] = pool_checks(pocket / 'pocket_vendor.sh')
     entries = {e['path']: e for e in manifest['entries']}
     target_hash = {p: e['target_sha256'] or '-' for p, e in entries.items()}
     runner = Runner(work, payload)
@@ -422,6 +448,14 @@ def main():
     rdump(args.base, may)
     pristine = trees_dir / 'may-pristine'
     shutil.copytree(may, pristine, symlinks=True)
+
+    # May stock as statfs shows it while ext4's pool is in place: no room, so check refuses.
+    pool = kernel_pool(args.base)
+    free = free_of(args.base)
+    rc, out, ops, meta = runner.run('check', may, (max(0, free[0] - pool), free[1]))
+    if rc == 0 or 'not enough room' not in out or tree_state(may) != tree_state(pristine) or ops or meta:
+        fail(f'check with the reserved pool in place did not refuse cleanly: rc {rc} {out}')
+    results['reserved_pool'].update({'pool_blocks': pool, 'free_blocks': free[0], 'check_with_pool': out})
     odd = may / 'etc/init/trustkernel.rc'
     data = odd.read_bytes() + b'# changed\n'
     odd.unlink()

@@ -47,3 +47,5 @@ genfscon sysfs /devices/platform/1000d000.pwrap/1000d000.pwrap:mt6358-pmic/mt635
 genfscon sysfs /devices/platform/10010000.kp/wakeup u:object_r:sysfs_wakeup:s0
 # OCV run logger input (kernel patch 0026), read by pocket_battlog.
 genfscon sysfs /devices/platform/battery/power_supply/battery/gauge_log u:object_r:sysfs_pocket_gauge_log:s0
+# RTC wake alarm, written by pocket_battlog during rests (init chowns it to system).
+genfscon sysfs /devices/platform/1000d000.pwrap/1000d000.pwrap:mt6358-pmic/mt6358-rtc/rtc/rtc0/wakealarm u:object_r:sysfs_pocket_wakealarm:s0

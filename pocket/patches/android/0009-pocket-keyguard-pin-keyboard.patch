@@ -1,0 +1,15 @@
+--- a/frameworks/base/packages/SystemUI/src/com/android/keyguard/KeyguardPinBasedInputView.java
++++ b/frameworks/base/packages/SystemUI/src/com/android/keyguard/KeyguardPinBasedInputView.java
+@@ -109,6 +109,12 @@
+             performNumberClick(number);
+             return true;
+         }
++        // The keyboard has no number row, its digits come from the key map's number: column.
++        int mapped = event.getNumber() - '0';
++        if (mapped >= 0 && mapped <= 9) {
++            performNumberClick(mapped);
++            return true;
++        }
+         return super.onKeyDown(keyCode, event);
+     }
+ 

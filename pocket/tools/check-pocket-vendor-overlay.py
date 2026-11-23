@@ -39,6 +39,9 @@ files where May differs from January. For v13 it runs the v12 checks, checks tha
 the stock teed patched by build-pocket-teed-shim.py (hash equals the record, libpocketteed.so
 first in DT_NEEDED, tee_exec, 0755, group 2000), that /lib64/libpocketteed.so is vendor_file 0644
 uid 0 and exports __system_property_get, and that nothing else differs from v12.
+For v14 it runs the v13 checks against the v13 image, and checks that the cccifsd and mtkpower rc
+files are stock minus the listed lines, init.mt6771.rc loses the three mkdir lines, the vendor CIL is
+v13 plus the listed lines, and that nothing else differs from v13.
 Reads only; writes scratch under the output directory and removes it.
 """
 import argparse
@@ -71,6 +74,7 @@ V8_IMAGE = OV.OVERLAY_DIR / 'v8/vendor.img'  # also rebuilt in place; v9 checks 
 V9_IMAGE = OV.OVERLAY_DIR / 'v9/vendor.img'  # also rebuilt in place; v10 checks it against its record
 V11_IMAGE = OV.OVERLAY_DIR / 'v11/vendor.img'  # v12 checks it against its record
 V12_IMAGE = OV.OVERLAY_DIR / 'v12/vendor.img'  # v13 checks it against its record
+V13_IMAGE = OV.OVERLAY_DIR / 'v13/vendor.img'  # v14 checks it against its record
 V10_IMAGE = OV.OVERLAY_DIR / 'v10/vendor.img'  # also rebuilt in place; v11 checks it against its record
 V4_SHA256 = 'e2a230ac4f741b97b93fac56bd076c61c83142a6a0209b0ebbb2155c17bd4a12'
 
@@ -255,6 +259,11 @@ def v5_checks(r, from_v5, args, record, new_fs, base_fs, base_hash, new_hash, ne
                 all(l in added for l in want_m5)
                 and not [l for l in added if l.startswith('(allow') and ' default_prop ' in l],
                 {'want': want_m5})
+    elif bn == 'v13':
+        added = [l for l in new_cil if l not in old_lines]
+        r.check('vendor CIL is v13 with exactly the listed v14 lines appended, none an allow',
+                new_cil == OV.overlay_boot_policy(old_cil)[0].split('\n') and added == OV.BOOT_CIL_ADDED
+                and not [l for l in added if l.startswith('(allow')], added)
     elif from_v5:
         r.check(f'vendor CIL equals {bn}', new_cil == old_lines, [l for l in new_cil if l not in old_lines])
     else:
@@ -332,6 +341,7 @@ def main():
     ap.add_argument('--v10-image', type=Path, default=V10_IMAGE)
     ap.add_argument('--v11-image', type=Path, default=V11_IMAGE)
     ap.add_argument('--v12-image', type=Path, default=V12_IMAGE)
+    ap.add_argument('--v13-image', type=Path, default=V13_IMAGE)
     ap.add_argument('--composition-record', type=Path, default=OV.COMPOSITION_RECORD)
     ap.add_argument('--stock-vendor', type=Path)
     ap.add_argument('--policy-install', type=Path, default=OV.POLICY_INSTALL)
@@ -343,17 +353,18 @@ def main():
     args.image = args.image or OV.OVERLAY_DIR / args.version / 'vendor.img'
     args.stock_vendor = args.stock_vendor or OV.stock_vendor_for(args.version)[0]
     stock_sha = OV.stock_vendor_for(args.version)[1]
-    v2 = args.version in ('v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13')
-    v3 = args.version in ('v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13')
-    v4 = args.version in ('v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13')
-    v5 = args.version in ('v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13')
-    v6 = args.version in ('v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13')
-    v7 = args.version in ('v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13')
-    v8 = args.version in ('v8', 'v9', 'v10', 'v11', 'v12', 'v13')
-    v9 = args.version in ('v9', 'v10', 'v11', 'v12', 'v13')
-    v10 = args.version in ('v10', 'v11', 'v12', 'v13')
-    v11 = args.version in ('v11', 'v12', 'v13')
-    v13 = args.version == 'v13'
+    v2 = args.version in ('v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
+    v3 = args.version in ('v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
+    v4 = args.version in ('v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
+    v5 = args.version in ('v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
+    v6 = args.version in ('v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
+    v7 = args.version in ('v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
+    v8 = args.version in ('v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
+    v9 = args.version in ('v9', 'v10', 'v11', 'v12', 'v13', 'v14')
+    v10 = args.version in ('v10', 'v11', 'v12', 'v13', 'v14')
+    v11 = args.version in ('v11', 'v12', 'v13', 'v14')
+    v13 = args.version in ('v13', 'v14')
+    v14 = args.version == 'v14'
     cam_added = set(OV.CAM_ADDED) if v11 else set()
     teed_added = {OV.TEED_SHIM} if v13 else set()
     if v11:
@@ -388,6 +399,8 @@ def main():
         modified |= {OV.CAM_RC}
     if v13:
         modified |= {OV.TEED}
+    if v14:
+        modified |= {OV.CCCIFSD_RC, OV.MTKPOWER_RC}
     if args.report and args.report.exists():
         raise SystemExit(f'{args.report} exists')
 
@@ -396,7 +409,7 @@ def main():
     record_path = out_dir / 'record.json'
     record = json.loads(record_path.read_text()) if record_path.exists() else {}
     image_sha = OV.sha256(args.image)
-    r.check('stock image is the pinned ' + ('May 2024' if args.version in ('v12', 'v13') else 'January') + ' vendor image', OV.sha256(args.stock_vendor) == stock_sha)
+    r.check('stock image is the pinned ' + ('May 2024' if args.version in ('v12', 'v13', 'v14') else 'January') + ' vendor image', OV.sha256(args.stock_vendor) == stock_sha)
     r.check('image matches its record', record.get('image', {}).get('sha256') == image_sha
             and record.get('version', 'v1') == args.version, image_sha)
 
@@ -522,6 +535,8 @@ def main():
                 expect_cil['vendor_sepolicy.cil'] = OV.overlay_fm_policy(pruned['vendor_sepolicy.cil'].decode())[0].encode()
                 if v9:
                     expect_cil['vendor_sepolicy.cil'] = OV.overlay_m3_policy(expect_cil['vendor_sepolicy.cil'].decode(), m7=v10)[0].encode()
+                if v14:
+                    expect_cil['vendor_sepolicy.cil'] = OV.overlay_boot_policy(expect_cil['vendor_sepolicy.cil'].decode())[0].encode()
             r.check('pruned CIL equals prune() of the V14 files and the generated proposal CIL'
                     + (' (v5: vendor CIL plus the FM rule' + (', v9: and the M3 lines' if v9 else '') + (', v10: and the M7 lines' if v10 else '') + ')' if v5 else ''),
                     got == expect_cil and proposal == pruned, {n: OV.sha256_bytes(d) for n, d in got.items()})
@@ -584,7 +599,8 @@ def main():
             # v3 is v2 apart from the two keymaster files, v4 is v3 apart from the flash recovery rc,
             # v5 is v4 apart from the modules and the vendor CIL.
             v12 = args.version == 'v12'
-            base_image, base_sha, base_files, bn = ((args.v12_image, None, {OV.TEED, OV.FSTAB} | teed_added, 'v12') if v13
+            base_image, base_sha, base_files, bn = ((args.v13_image, None, {OV.INIT_RC, OV.CCCIFSD_RC, OV.MTKPOWER_RC, f'{OV.SELINUX}/vendor_sepolicy.cil'}, 'v13') if v14
+                                                    else (args.v12_image, None, {OV.TEED, OV.FSTAB} | teed_added, 'v12') if v13
                                                     else (args.v11_image, None, set(), 'v11') if v12
                                                     else (args.v10_image, None, v11_files | cam_added, 'v10') if v11
                                                     else (args.v9_image, None, v10_files, 'v9') if v10
@@ -595,7 +611,7 @@ def main():
                                                     else (args.v4_image, V4_SHA256, v5_files, 'v4') if v5
                                                     else (args.v3_image, V3_SHA256, v4_files, 'v3') if v4
                                                     else (V2_IMAGE, V2_SHA256, v3_files, 'v2'))
-            base_what = {'v12': 'patched teed, the teed shim and the fstab', 'v11': 'files where May stock differs from January stock', 'v10': 'camerahalserver.rc, file contexts and the added launcher and shim', 'v9': 'vendor CIL and file contexts', 'v8': 'vendor CIL, file contexts, init.mt6771.rc and the fuelgauged rc', 'v7': 'build.prop', 'v6': 'video codec list', 'v5': 'vendor manifest and keymaster rc', 'v2': 'vendor manifest and keymaster rc', 'v3': 'flash recovery rc',
+            base_what = {'v13': 'init.mt6771.rc, the cccifsd and mtkpower rc files and the vendor CIL', 'v12': 'patched teed, the teed shim and the fstab', 'v11': 'files where May stock differs from January stock', 'v10': 'camerahalserver.rc, file contexts and the added launcher and shim', 'v9': 'vendor CIL and file contexts', 'v8': 'vendor CIL, file contexts, init.mt6771.rc and the fuelgauged rc', 'v7': 'build.prop', 'v6': 'video codec list', 'v5': 'vendor manifest and keymaster rc', 'v2': 'vendor manifest and keymaster rc', 'v3': 'flash recovery rc',
                          'v4': 'six connectivity modules' + (', module index files' if v5_files - {
                              f'{OV.MODULE_DIR}/{m}.ko' for m in OV.CONN_MODULES} - {f'{OV.SELINUX}/vendor_sepolicy.cil'}
                              else '') + ' and the vendor CIL'}[bn]
@@ -630,7 +646,7 @@ def main():
             gone_base = set() if v8 else gone_v7
             r.check(f'content differs from {bn} only in the {base_what}',
                     (set(base_tree) ^ set(new_paths) <= stock_moved if v12
-                     else set(base_tree) - gone_base == set(new_paths) - (teed_added if v13 else cam_added))
+                     else set(base_tree) - gone_base == set(new_paths) - (set() if v14 else teed_added if v13 else cam_added))
                     and base_files | gone_base <= set(base_changed) <= allowed | gone_base,
                     base_changed)
             base_meta = OV.stat_paths(base_fs, sorted(base_tree))
@@ -691,7 +707,7 @@ def main():
                         and new_fr[0].startswith('service vendor_flash_recovery ') and '    disabled' in new_fr)
             if v5:
                 v5_checks(r, v6, args, record, new_fs, base_fs, base_hash, new_hash, new_paths, new_mods, index_want, scratch,
-                          bn if v6 else 'v5', {OV.TEED, OV.FSTAB} if v13 else stock_moved if v12 else v11_files if v11 else v10_files if v10 else v9_files if v9 else ((v8_files if v8 else set()) | ((v7_files | gone_v7) if not v8 else set())) if v7 else ())
+                          bn if v6 else 'v5', {OV.INIT_RC} if v14 else {OV.TEED, OV.FSTAB} if v13 else stock_moved if v12 else v11_files if v11 else v10_files if v10 else v9_files if v9 else ((v8_files if v8 else set()) | ((v7_files | gone_v7) if not v8 else set())) if v7 else ())
             if v7:
                 old_cx = read_file(old_fs, OV.CODECS_XML, scratch).decode()
                 new_cx = read_file(new_fs, OV.CODECS_XML, scratch).decode()
@@ -709,7 +725,7 @@ def main():
                 r.check(f'the mtkpower HIDL block, its rc and the power HAL binary stay as in {bn}',
                         mtk == ['/etc/vintf/manifest.xml'] and all(
                             new_hash.get(p) == base_hash.get(p) and p in new_hash for p in new_paths
-                            if 'mtkpower' in p or 'power-service' in p or 'power_hal' in p), mtk)
+                            if ('mtkpower' in p and not (v14 and p == OV.MTKPOWER_RC)) or 'power-service' in p or 'power_hal' in p), mtk)
             if v8:
                 old_bp = read_file(old_fs, OV.BUILD_PROP, scratch).decode()
                 new_bp = read_file(new_fs, OV.BUILD_PROP, scratch).decode()
@@ -730,9 +746,9 @@ def main():
         old_rc = read_file(old_fs, OV.INIT_RC, scratch).decode().split('\n')
         new_rc = read_file(new_fs, OV.INIT_RC, scratch).decode().split('\n')
         gone = [l for l in old_rc if l not in new_rc]
-        dropped = [OV.KEYMASTER_LINE] + (OV.STUNE_DROP if v9 else [])
-        r.check('init.mt6771.rc only loses the late-fs wait_for_keymaster line' + (' and the six schedtune lines (v9)' if v9 else ''),
-                len(old_rc) == len(new_rc) + len(dropped) and gone == dropped
+        dropped = [OV.KEYMASTER_LINE] + (OV.STUNE_DROP if v9 else []) + (OV.BOOT_INIT_DROP if v14 else [])
+        r.check('init.mt6771.rc only loses the late-fs wait_for_keymaster line' + (' and the six schedtune lines (v9)' if v9 else '') + (' and the three v14 mkdir lines' if v14 else ''),
+                len(old_rc) == len(new_rc) + len(dropped) and sorted(gone) == sorted(dropped)
                 and [l for l in old_rc if l not in dropped] == new_rc, gone)
         if v9:
             old_fg = read_file(old_fs, OV.FG_RC, scratch).decode().split('\n')
@@ -783,6 +799,21 @@ def main():
             got_label = {p: [x for x in new_meta[p]['xattrs'] if x.startswith('security.selinux')] for p in OV.CAM_ADDED}
             r.check('launcher is labelled mtk_hal_camera_exec and the shim vendor_file',
                     all(len(got_label[p]) == 1 and f'u:object_r:{t}:s0' in got_label[p][0] for p, t in want_label.items()), got_label)
+        if v14:
+            for path, drop in ((OV.CCCIFSD_RC, OV.BOOT_CCCI_DROP), (OV.MTKPOWER_RC, OV.BOOT_MTKPOWER_DROP)):
+                old_t = read_file(old_fs, path, scratch).decode()
+                new_t = read_file(new_fs, path, scratch).decode()
+                old_l, new_l = old_t.split('\n'), new_t.split('\n')
+                r.check(f'{path.rsplit("/", 1)[1]} is stock minus exactly the listed lines, each found once in stock',
+                        new_t == OV.drop_lines(old_t, drop, path)[0] and all(old_l.count(d) == 1 for d in drop)
+                        and [l for l in old_l if l not in drop] == new_l, [l for l in old_l if l not in new_l])
+            new_mp = read_file(new_fs, OV.MTKPOWER_RC, scratch).decode()
+            r.check('mtkpower rc has no ${dev.mnt.part.data} and no boot block left',
+                    '${dev.mnt.part.data}' not in new_mp and 'on boot' not in new_mp.split('\n'), None)
+            for p in new_paths:
+                if p.endswith('.rc') and re.search(r'/data/(vendor_de/(md|meta)|system/nfc)(\s|/|$)',
+                                                   read_file(new_fs, p, scratch).decode(errors='replace'), re.M):
+                    r.check(f'{p} has none of the dropped paths', False, p)
         if v13:
             teed_checks(r, OV, old_fs, new_fs, new_meta, new_hash, record, scratch)
         old_usb = read_file(old_fs, OV.USB_RC, scratch).decode().split('\n')

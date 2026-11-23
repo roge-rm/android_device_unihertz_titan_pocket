@@ -20,7 +20,7 @@ BULK = pocket_paths.build_root()
 BOOT = runpy.run_path(str(ROOT / 'tools/package-pocket-boot.py'))
 # Boot p23's kernel build tree (artifacts/firstboot-5.10-p23/build.sh).
 KERNEL_TREE = BULK / 'kernel-firstboot-5.10-enforcing-p23-all'
-VENDOR_OTA = pocket_paths.private_vendor_overlay() / 'v13/ota/pocket_vendor_overlay.zip'
+VENDOR_OTA = pocket_paths.private_vendor_overlay() / 'v14/ota/pocket_vendor_overlay.zip'
 
 
 def digest(path):
@@ -62,7 +62,7 @@ def main():
     config = inputs['engineering.config'].read_text()
     assert 'CONFIG_ARM64=y\n' in config and 'CONFIG_ARCH_MEDIATEK=y\n' in config
     with zipfile.ZipFile(inputs['pocket_vendor_overlay.zip']) as z:
-        assert json.loads(z.read('manifest.json'))['version'] == 'v13'
+        assert json.loads(z.read('manifest.json'))['version'] == 'v14'
     if args.adb_keys:
         keys = inputs['adb_keys'].read_text().splitlines()
         assert keys and all(k.startswith('QAAAA') for k in keys)

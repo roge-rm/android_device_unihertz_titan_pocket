@@ -16,6 +16,9 @@ check-pocket-stock-backup.py, with LK and fastbootd answers added here. Cases:
   - skipping the format stops in recovery with boot and vbmeta stock; --finish then checks
     system and product in fastbootd and writes them
   - --finish refuses with no state or a state from a Step 5 stop
+  - extras: zips in extras/ are listed with their sha256 and sideloaded in name order in recovery
+    after boot and vbmeta, then Android starts; a failed sideload stops in recovery and the
+    printed --extras installs the rest; --finish does the extras too
   - the installer refuses a package file that differs from its manifest
   - the zip has no private build paths in its text files, and one that does is refused
 Recovery adb answers only after a few polls, as if the owner picked Enable ADB.
@@ -81,6 +84,20 @@ def fake_main(tool, argv):
             return 0
         sys.stderr.write('error: device unauthorized.\n')
         return 1
+    # Recovery adbd that starts as shell until adb root.
+    if tool == 'adb' and st['mode'] == 'recovery' and st.get('not_root') and argv[:2] == ['-s', st['serial']]:
+        if argv[2:4] == ['shell', 'id -u']:
+            sys.stdout.write('2000\n')
+            return 0
+        if argv[2:3] == ['root']:
+            st['not_root'] = False
+            state_path.write_text(json.dumps(st))
+            sys.stdout.write('restarting adbd as root\n')
+            return 0
+    if tool == 'adb' and st['mode'] in ('recovery', 'sideload'):
+        rc = fake_sideload(st, state_path, root, argv)
+        if rc is not None:
+            return rc
     if tool != 'fastboot' or argv[:2] != ['-s', st['serial']] or st['mode'] not in ('bootloader', 'fastbootd'):
         return ckb.fake_main(tool, argv)
     args, mode = argv[2:], st['mode']
@@ -129,6 +146,64 @@ def fake_main(tool, argv):
         sys.stderr.write('FAILED (remote: write error)\n')
         return 1
     return ckb.fake_main(tool, argv)
+
+
+def fake_sideload(st, state_path, root, argv):
+    """Lineage recovery's ADB sideload. After the installer reads /tmp/recovery.log, the owner picks
+    Apply update, Apply from ADB a few polls later; each sideload logs its result and goes back to
+    recovery. Returns None for calls the other fakes answer."""
+    def save():
+        state_path.write_text(json.dumps(st))
+
+    def log(*what):
+        with open(st['calls'], 'a') as f:
+            f.write(json.dumps(['adb', st['mode'], *what]) + '\n')
+
+    args = argv[2:] if argv[:2] == ['-s', st['serial']] else None
+    if st['mode'] == 'sideload':
+        if argv[:1] == ['devices']:
+            sys.stdout.write(f'List of devices attached\n{st["serial"]}\tsideload\n')
+            return 0
+        if args == ['get-state']:
+            sys.stdout.write('sideload\n')
+            return 0
+        if args and args[0] == 'sideload':
+            log(*args)
+            data = Path(args[1]).read_bytes()
+            st.setdefault('sideloaded', []).append([Path(args[1]).name, sha(data)])
+            bad = Path(args[1]).name in st.get('fail_sideload', [])
+            rlog = root / 'tmp/recovery.log'
+            rlog.parent.mkdir(parents=True, exist_ok=True)
+            with open(rlog, 'a') as f:
+                f.write(f'[  12.0] Install completed with status {1 if bad else 0}.\n')
+            st['mode'] = 'recovery'
+            save()
+            if bad:
+                sys.stderr.write('adb: failed to read command: Success\n')
+                return 1
+            sys.stdout.write('Total xfer: 1.00x\n')
+            return 0
+        sys.stderr.write('error: closed\n')
+        return 1
+    if args is None or st.get('adb_locked'):
+        return None
+    if args == ['shell', 'cat /tmp/recovery.log'] and st.get('owner_sideloads'):
+        st['sideload_in'] = 2
+        save()
+    elif args == ['get-state'] and st.get('sideload_in'):
+        st['sideload_in'] -= 1
+        if not st['sideload_in']:
+            st['mode'] = 'sideload'
+        save()
+        if st['mode'] == 'sideload':
+            sys.stdout.write('sideload\n')
+            return 0
+    elif args == ['reboot']:
+        log(*args)
+        st['mode'] = 'system'
+        save()
+        return 0
+    return None
 
 
 class Fail(Exception):
@@ -224,6 +299,9 @@ class Case:
             w = self.ph.bin / tool
             w.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).resolve()))} '
                          f'--fake {tool} "$@"\n')
+        # fastboot formats with mke2fs from its own folder.
+        (self.ph.bin / 'mke2fs').write_text('#!/bin/sh\n')
+        (self.ph.bin / 'mke2fs.conf').write_text('[defaults]\n')
         for n, kib in (('userdata', 16), ('md_udc', 4)):
             self.ph.dev(n).write_bytes(hashlib.shake_256(n.encode()).digest(kib * 1024))
         self.ph.state.update(mode='bootloader', unlocked='yes', lk_product=LK_PRODUCT, enable_adb_after=3)
@@ -300,6 +378,9 @@ def case_happy(work, zip_path, cfg, imgs, stock_recovery, results):
     last_read = max(k for k, x in enumerate(calls) if x[0] == 'adb' and x[2] == 'exec-out')
     first_vendor = next(k for k, x in enumerate(calls) if x[0] == 'adb' and x[2] == 'shell' and x[3].startswith('sh '))
     check(first_read < last_read < first_vendor, 'vendor touched before the backup finished')
+    check((c.pkg / 'extras/README.txt').is_file(), 'no extras/README.txt in the zip')
+    check(not any(x[0] == 'adb' and x[2] == 'sideload' for x in calls) and calls[-1][:3] == ['fastboot', 'bootloader', 'reboot'],
+          'with an empty extras folder the run did not go straight to Android')
     results['happy'] = {'writes': [' '.join(w) for w in seq], 'backup_images': len(rec['images']), 'log': log.name}
     return c
 
@@ -444,6 +525,122 @@ def case_finish_refused(work, zip_path, cfg, stock_recovery, results):
     for n in ('boot', 'vbmeta'):
         check(c2.ph.dev(n).read_bytes() == c2.stock[n], f'--finish after step 5 wrote {n}')
     results['finish_refused'] = 'no state and a step 5 stop refused with nothing written'
+
+
+EXTRA_ZIPS = {'1-gapps.zip': hashlib.shake_256(b'gapps').digest(8192),
+              '2-magisk.zip': hashlib.shake_256(b'magisk').digest(4096)}
+
+
+def add_extras(c):
+    ex = c.pkg / 'extras'
+    for name, data in EXTRA_ZIPS.items():
+        (ex / name).write_bytes(data)
+    (ex / 'notes.txt').write_text('not a zip\n')
+    c.ph.state['owner_sideloads'] = True
+
+
+def sideloaded(c):
+    return [tuple(x) for x in c.ph.state.get('sideloaded', [])]
+
+
+def case_extras(work, zip_path, cfg, stock_recovery, results):
+    want = [(n, sha(d)) for n, d in EXTRA_ZIPS.items()]
+    c = Case(work / 'extras', zip_path, cfg, stock_recovery)
+    add_extras(c)
+    rc, out = c.run('y\ny\ny\nformat\ny\ny\n')
+    check(rc == 0 and 'Done.' in out, f'extras run failed ({rc}):\n{out[-3000:]}')
+    check(sideloaded(c) == want, f'sideloaded {sideloaded(c)}')
+    check(all(h in out for _, h in want) and 'Apply update, then Apply from ADB' in out and 'Install anyway' in out,
+          'extras not listed with their sha256, or no Apply from ADB prompt')
+    check('notes.txt' not in out, 'a file not ending .zip was listed')
+    calls = c.ph.calls_list()
+    vb = max(k for k, x in enumerate(calls) if x[0] == 'fastboot' and x[2:4] == ['flash', 'vbmeta'])
+    first = next(k for k, x in enumerate(calls) if x[0] == 'adb' and x[2] == 'sideload')
+    check(vb < first and ['fastboot', 'bootloader', 'reboot', 'recovery'] in calls[vb:first],
+          'extras not sideloaded in recovery after boot and vbmeta')
+    check(not any(x[:3] == ['fastboot', 'bootloader', 'reboot'] and len(x) == 3 for x in calls[:first]),
+          'Android started before the extras')
+    check(calls[-1][:3] == ['adb', 'recovery', 'reboot'] and c.ph.state['mode'] == 'system', 'no reboot to Android at the end')
+    log = (c.backups / f'{c.backup_folder().name}.log').read_text()
+    check('sideload' in log and '1-gapps.zip' in log, 'the sideloads are not in the log')
+    # A failed sideload stops in recovery and the printed --extras does just the rest.
+    c2 = Case(work / 'extras-fail', zip_path, cfg, stock_recovery)
+    add_extras(c2)
+    c2.ph.state['fail_sideload'] = ['2-magisk.zip']
+    rc, out = c2.run('y\ny\ny\nformat\ny\ny\n')
+    check(rc == 2 and '2-magisk.zip did not install' in out and 'Android has not started' in out and
+          'Installed from extras: 1-gapps.zip' in out and '--extras' in out, f'failed sideload ({rc}):\n{out[-2500:]}')
+    check(c2.ph.state['mode'] == 'recovery', f'failed sideload left the phone in {c2.ph.state["mode"]}')
+    (c2.pkg / 'extras/1-gapps.zip').rename(c2.work / '1-gapps.zip')
+    # The owner restarts our recovery: no sideload pending from the last read of its log.
+    c2.ph.state.update(fail_sideload=[], sideload_in=0)
+    rc, out = run_hint(c2, out, '--extras', 'y\n')
+    check(rc == 0 and 'Done.' in out, f'--extras retry failed ({rc}):\n{out[-2500:]}')
+    check(sideloaded(c2) == [want[0], want[1], want[1]] and c2.ph.state['mode'] == 'system',
+          f'--extras retry sideloaded {sideloaded(c2)}')
+    check(list(c2.backups.glob(f'{c2.backup_folder().name}-extras-*.log')), 'no --extras log next to the backup')
+    # --extras with nothing to install stops before touching the phone.
+    (c2.pkg / 'extras/2-magisk.zip').unlink()
+    before = len(c2.ph.calls_list())
+    c2.ph.state.update(mode='recovery', sideload_in=0)
+    rc, out = c2.run('y\n', '--extras', '--serial', SERIAL)
+    check(rc == 2 and 'no .zip files' in out and len(c2.ph.calls_list()) == before, f'--extras with no zips ({rc}):\n{out[-1500:]}')
+    results['extras'] = ('listed with sha256, sideloaded in name order in recovery after boot and vbmeta, then Android; '
+                         'a failed sideload stopped in recovery and the printed --extras installed the rest')
+
+
+def case_finish_extras(work, zip_path, cfg, stock_recovery, results):
+    c = Case(work / 'finish-extras', zip_path, cfg, stock_recovery)
+    add_extras(c)
+    rc, out = c.run('y\ny\ny\nskip\n')
+    check(rc == 2 and '--finish' in out, f'format skipped with extras ({rc}):\n{out[-2000:]}')
+    check(not sideloaded(c), 'extras sideloaded before boot and vbmeta')
+    c.ph.state['mode'] = 'bootloader'
+    rc, out = run_hint(c, out, '--finish', 'y\ny\ny\n')
+    check(rc == 0 and 'Done.' in out, f'--finish with extras failed ({rc}):\n{out[-2500:]}')
+    check(sideloaded(c) == [(n, sha(d)) for n, d in EXTRA_ZIPS.items()] and c.ph.state['mode'] == 'system',
+          f'--finish sideloaded {sideloaded(c)}')
+    results['finish_extras'] = '--finish wrote boot and vbmeta, sideloaded the extras in recovery, then started Android'
+
+
+def case_warning_tools_resume(work, zip_path, cfg, stock_recovery, results):
+    # The warning screen reminder, recovery adb that starts as shell, a Magisk zip left out of extras.
+    c = Case(work / 'robust', zip_path, cfg, stock_recovery)
+    c.ph.state['not_root'] = True
+    add_extras(c)
+    with zipfile.ZipFile(c.pkg / 'extras/3-Magisk.zip', 'w') as z:
+        z.writestr('assets/boot_patch.sh', '#!/bin/sh\n')
+    with zipfile.ZipFile(c.pkg / 'extras/4-app.zip', 'w') as z:
+        z.writestr('AndroidManifest.xml', 'com.topjohnwu.magisk'.encode('utf-16-le'))
+    rc, out = c.run('y\ny\ny\nformat\ny\ny\n')
+    check(rc == 0 and 'Done.' in out, f'run with adb as shell and Magisk zips failed ({rc}):\n{out[-3000:]}')
+    check(out.count('press Power') >= 4, f'the warning screen reminder shows {out.count("press Power")} times')
+    check('Running adb root' in out and not c.ph.state['not_root'], 'adb root was not run for a shell adbd')
+    check([n for n, _ in sideloaded(c)] == ['1-gapps.zip', '2-magisk.zip'], f'sideloaded {sideloaded(c)}')
+    check('Skipping 3-Magisk.zip' in out and 'Skipping 4-app.zip' in out and 'install the Magisk app' in out,
+          'Magisk zips not skipped with the note')
+    # fastboot without mke2fs next to it: stops before anything is written.
+    c2 = Case(work / 'nomke2fs', zip_path, cfg, stock_recovery)
+    (c2.ph.bin / 'mke2fs.conf').unlink()
+    rc, out = c2.run(HAPPY)
+    check(rc == 2 and 'mke2fs.conf' in out and 'platform-tools' in out and not c2.ph.calls_list(),
+          f'no mke2fs.conf ({rc}):\n{out[-1500:]}')
+    # --finish from a run that wrote system and product and stopped in fastbootd before the format.
+    c3 = Case(work / 'finish-fastbootd', zip_path, cfg, stock_recovery)
+    rc, out = c3.run('y\ny\ny\nskip\n')
+    check(rc == 2, f'format skipped ({rc})')
+    path = c3.backup_folder() / 'install-state.json'
+    st = json.loads(path.read_text())
+    st['status'] = 'system flashed'
+    path.write_text(json.dumps(st))
+    c3.ph.state['mode'] = 'fastbootd'
+    rc, out = run_hint(c3, out, '--finish', 'format\ny\n')
+    check(rc == 0 and 'Done.' in out and 'Formatting userdata' in out, f'--finish from fastbootd ({rc}):\n{out[-2500:]}')
+    check(('fastbootd', 'format:ext4', 'userdata') in c3.writes() and c3.ph.state['mode'] == 'system',
+          f'--finish did not format then start Android: {c3.writes()}')
+    check(json.loads(path.read_text())['status'] == 'done', 'state not done after --finish')
+    results['robustness'] = ('warning screen reminder, adb root for a shell adbd, Magisk zips skipped, mke2fs checked '
+                             'before any write, --finish from fastbootd with the format still to do')
 
 
 def case_damaged(work, zip_path, cfg, stock_recovery, results):
@@ -645,6 +842,9 @@ def main():
         case_no_at_system(work, zip_path, cfg, stock_recovery, results)
         case_no_format(work, zip_path, cfg, imgs, stock_recovery, results)
         case_finish_refused(work, zip_path, cfg, stock_recovery, results)
+        case_extras(work, zip_path, cfg, stock_recovery, results)
+        case_finish_extras(work, zip_path, cfg, stock_recovery, results)
+        case_warning_tools_resume(work, zip_path, cfg, stock_recovery, results)
         case_damaged(work, zip_path, cfg, stock_recovery, results)
         case_build_refusals(work, rel, gpath, cfg, results)
         rc, out, _ = build(work / 'realgates', rel, ROOT / 'configs/release-gates.json', 'realgates')

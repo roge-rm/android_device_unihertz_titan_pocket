@@ -17,6 +17,13 @@ allow pocket_battlog sysfs:dir search;
 allow pocket_battlog sysfs_batteryinfo:dir search;
 allow pocket_battlog sysfs_pocket_gauge_log:file r_file_perms;
 
+# RTC wake alarm for the suspended rests, reached through the /sys/class/rtc/rtc0 link.
+type sysfs_pocket_wakealarm, fs_type, sysfs_type;
+allow pocket_battlog sysfs_rtc:dir search;
+allow pocket_battlog sysfs_rtc:lnk_file read;
+allow pocket_battlog sysfs_pocket_wakealarm:file rw_file_perms;
+allow init sysfs_pocket_wakealarm:file setattr;
+
 wakelock_use(pocket_battlog)
 
 type pocket_battlog_data_file, file_type, data_file_type, core_data_file_type;

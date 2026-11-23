@@ -10,8 +10,12 @@ BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_PRODUCTIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_FLASH_BLOCK_SIZE := 131072
-BOARD_SYSTEMIMAGE_PARTITION_RESERVED_SIZE := 16777216
-BOARD_PRODUCTIMAGE_PARTITION_RESERVED_SIZE := 16777216
+# Room for GApps and other zips added in recovery: 256 MiB in system, 896 MiB in product.
+BOARD_SYSTEMIMAGE_PARTITION_RESERVED_SIZE := 268435456
+# Product: contents plus the 896 MiB reserve, 1398 MiB. A fixed size keeps build_image.py from trimming the inode count.
+BOARD_PRODUCTIMAGE_PARTITION_SIZE := 1465909248
+# The product image needs about 720 inodes; GApps adds up to about 75, so leave room.
+BOARD_PRODUCTIMAGE_EXTFS_INODE_COUNT := 2048
 BOARD_PREBUILT_VENDORIMAGE := vendor/unihertz/titan_pocket/proprietary/vendor.img
 BOARD_BUILD_VENDOR_IMAGE := true
 BOARD_USES_RECOVERY_AS_BOOT := false

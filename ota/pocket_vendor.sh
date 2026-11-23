@@ -70,8 +70,8 @@ mount_vendor() {
   fi
   DEV=$(readlink -f "$TARGET")
   # Unmount any earlier mount of the device, so e2fsck sees it at rest and a read-write
-  # mount gets its own superblock flags.
-  for m in $(grep "^$DEV " /proc/mounts | cut -d' ' -f2); do
+  # mount gets its own superblock flags. /proc/mounts names it dm-N or by its mapper path.
+  for m in $(grep -e "^$DEV " -e "^$TARGET " /proc/mounts | cut -d' ' -f2); do
     umount "$m" || return 1
   done
   # Vendor has no journal, so check it before writing to it.
@@ -81,9 +81,17 @@ mount_vendor() {
   fi
   [ "$1" = rw ] && blockdev --setrw "$DEV"
   mkdir -p "$MNT"
-  mount -t ext4 -o "$1" "$DEV" "$MNT" || { say "cannot mount $DEV $1"; return 1; }
+  # nodelalloc makes cp get any ENOSPC itself instead of losing data at writeback.
+  opts="$1"
+  [ "$1" = rw ] && opts=rw,nodelalloc
+  mount -t ext4 -o "$opts" "$DEV" "$MNT" || { say "cannot mount $DEV $1"; return 1; }
   MOUNTED=1
   V="$MNT"
+  # ext4 holds back 2% of the blocks, at most 4096, from every writer, root too, but statfs
+  # still counts them in f_bfree. Stock vendor has fewer free blocks than that, so empty the
+  # pool for this mount (each mount sets it again) and plan from f_bavail.
+  pool="/sys/fs/ext4/${DEV##*/}/reserved_clusters"
+  { echo 0 > "$pool" && [ "$(cat "$pool")" = 0 ]; } 2>/dev/null || say "cannot empty $pool, planning without its blocks"
 }
 
 hash_of() {
@@ -147,7 +155,7 @@ free_counts() {
     FREE=$1 FREE_INODES=$2 BS=4096
   else
     BS=$(stat -f -c %S "$V")
-    FREE=$(stat -f -c %f "$V")
+    FREE=$(stat -f -c %a "$V")
     FREE_INODES=$(stat -f -c %d "$V")
   fi
 }

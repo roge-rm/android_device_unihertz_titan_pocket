@@ -12,6 +12,8 @@
   - recovery.img's own ramdisk and system's otacerts.zip hold only our releasekey
   - recovery adb: no host keys in the ramdisk, ro.adb.secure=1, a userdebug recovery whose menu
     has Enable ADB (it sets ro.adb.secure.recovery=0, which nothing sets before)
+  - plat_mac_permissions.xml in the signed target-files: the platform signer is our platform
+    certificate and no signer is an AOSP test certificate
   - the OTA's signature verifies with our releasekey and not with the test key
   - boot.img is the unsigned one apart from the AVB footer, and recovery.img has the same
     header, kernel, dtb, recovery_dtbo and cmdline, with a ramdisk that differs only in
@@ -318,6 +320,28 @@ def check_images(out, unsigned_tf, keys, host, results):
     results['system_otacerts'] = 'releasekey only'
 
 
+def check_mac_permissions(signed, keys, results):
+    """SYSTEM/etc/selinux/plat_mac_permissions.xml keeps signers as DER hex."""
+    with zipfile.ZipFile(signed) as z:
+        xml = z.read('SYSTEM/etc/selinux/plat_mac_permissions.xml').decode()
+    der = lambda pem: subprocess.run(['openssl', 'x509', '-outform', 'DER'], input=pem, capture_output=True,
+                                     check=True).stdout.hex().lower()
+    signers = [(sig.lower(), seinfo) for sig, body in
+               re.findall(r'<signer\s+signature="([0-9a-fA-F]+)"\s*>(.*?)</signer>', xml, re.S)
+               for seinfo in [re.search(r'<seinfo\s+value="(\w+)"', body)]]
+    ours = der((keys / 'platform.x509.pem').read_bytes())
+    platform = [sig for sig, seinfo in signers if seinfo and seinfo.group(1) == 'platform']
+    if ours not in platform:
+        fail('plat_mac_permissions.xml has no platform signer with our platform certificate')
+    tests = {}
+    for p in (SOURCE / 'build/make/target/product/security').glob('*.x509.pem'):
+        tests[der(p.read_bytes())] = p.name
+    bad = sorted({tests[sig] for sig, _ in signers if sig in tests})
+    if bad:
+        fail('plat_mac_permissions.xml has AOSP test certificates: ' + ', '.join(bad))
+    results['mac_permissions'] = f'{len(signers)} signers, platform is ours, no test certificates'
+
+
 def check_ota(out, keys, host, results):
     ota = out / 'lineage_titan_pocket-signed-ota.zip'
     tool = host / 'bin/check_ota_package_signature'
@@ -338,9 +362,14 @@ def main():
     ap.add_argument('--keys', type=Path, default=SIGN.KEYS)
     ap.add_argument('--host', type=Path, default=SIGN.HOST)
     ap.add_argument('--report', type=Path)
+    ap.add_argument('--mac-permissions-only', action='store_true', help='only the plat_mac_permissions.xml check')
     args = ap.parse_args()
     keys = args.keys.expanduser().resolve()
     results = {}
+    check_mac_permissions(args.out / 'lineage_titan_pocket-signed-target_files.zip', keys, results)
+    if args.mac_permissions_only:
+        print(json.dumps(results, indent=2) + '\nPASS')
+        return
     check_avb(args.out, keys, results)
     check_images(args.out, args.unsigned, keys, args.host, results)
     check_ota(args.out, keys, args.host, results)

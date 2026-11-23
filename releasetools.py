@@ -14,8 +14,11 @@ ota/pocket_vendor.sh applies them:
      The generic full OTA removes every dynamic partition and adds them again, which would
      lose vendor, so DynamicPartitionsDifference is replaced for this OTA.
   3. InstallEnd: recovery is written here, as there's no recovery patch in vendor, and
-     backuptool restore runs again after the boot write, so addon.d scripts like Magisk's
-     patch the new boot.
+     backuptool restore runs again after the boot write, for addon.d scripts that patch
+     boot. Magisk's 99-magisk.sh can't, as it needs /data/adb/magisk and recovery can't
+     decrypt /data. Root is kept by ota/pocket_magisk.sh, run last: it writes the boot that
+     pocket-magisk-stash patched on the phone before the reboot, if that was patched from
+     this OTA's boot.img.
 """
 import json
 import logging
@@ -26,7 +29,7 @@ import non_ab_ota
 logger = logging.getLogger(__name__)
 
 PAYLOAD = "RADIO/pocket_vendor_overlay.zip"
-SCRIPTS = ("pocket_vendor.sh", "pocket_addond.sh")
+SCRIPTS = ("pocket_vendor.sh", "pocket_addond.sh", "pocket_magisk.sh")
 TMP = "/tmp/pocket"
 # The stock cache partition, in bytes. Block OTAs size their transfers by it. misc_info.txt
 # only gets cache_size when a cache image is built, and the product doesn't build one.
@@ -174,12 +177,15 @@ def FullOTA_InstallEnd(info):
   script.Print("Writing recovery...")
   script.WriteRawImage("/recovery", "recovery.img")
   if common.OPTIONS.backuptool:
-    # After the boot write, so addon.d scripts patch the new boot.
+    # After the boot write, so addon.d scripts that patch boot see the new one.
     script.AppendExtra(
         'run_program("%s/pocket_addond.sh", "load") == "0" || '
         'abort("E3003: addon.d state was not kept");' % TMP)
     script.pocket_run_backup("restore", info.info_dict.get("use_dynamic_partitions") == "true")
     script.AppendExtra('run_program("%s/pocket_addond.sh", "clean");' % TMP)
+  # Puts back Magisk root from the phone's stash in /cache. It never fails the install.
+  script.Print("Checking for a Magisk boot...")
+  script.AppendExtra('run_program("%s/pocket_magisk.sh");' % TMP)
 
 
 def IncrementalOTA_Assertions(info):

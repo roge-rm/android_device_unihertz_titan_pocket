@@ -47,12 +47,12 @@ AVB_ALGORITHM = 'SHA256_RSA2048'
 AVB_PARTITIONS = ['vbmeta', 'vbmeta_system', 'boot', 'recovery']
 
 
-def run(cmd, env, log):
+def run(cmd, env, log, cwd=None):
     print('+ ' + shlex.join(str(c) for c in cmd[:3]) + ' ...', flush=True)
     with log.open('a') as stream:
         stream.write('\n+ ' + shlex.join(str(c) for c in cmd) + '\n')
         stream.flush()
-        result = subprocess.run([str(c) for c in cmd], env=env, stdout=stream, stderr=subprocess.STDOUT)
+        result = subprocess.run([str(c) for c in cmd], env=env, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT)
     if result.returncode:
         raise SystemExit(f'{Path(cmd[0]).name} failed ({result.returncode}), see {log}')
 
@@ -180,8 +180,14 @@ def main():
             path.unlink()
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         env['TMPDIR'] = tmp
+        # Run in the source tree: the key options and ReplaceCerts name build/make/target/product/security/ paths.
         run([args.host / 'bin/sign_target_files_apks', '-v', '-p', args.host, '-o',
-             *sign_keys, prepared, signed], env, log)
+             *sign_keys, prepared, signed], env, log, cwd=str(pocket_paths.platform_source()))
+        # ReplaceCerts logs this and still exits 0, leaving the AOSP test certs in plat_mac_permissions.xml.
+        # -d always maps devkey, which AOSP doesn't ship, so that one line is expected.
+        if any('Error accessing' in line and '/devkey.x509.pem' not in line
+               for line in log.read_text().splitlines()):
+            raise SystemExit(f'sign_target_files_apks could not read a certificate, see {log}')
         run([args.host / 'bin/ota_from_target_files', '-v', '-p', args.host, '--backup=true',
              '-k', keys / 'releasekey', signed, ota], env, log)
     prepared.unlink()
@@ -191,6 +197,8 @@ def main():
     with zipfile.ZipFile(signed) as z:
         for name in ('vbmeta', 'vbmeta_system', 'boot', 'recovery'):
             (out / (name + '.img')).write_bytes(z.read(f'IMAGES/{name}.img'))
+    subprocess.run([sys.executable, str(ROOT / 'tools/check-pocket-release-signing.py'), '--mac-permissions-only',
+                    '--out', str(out), '--keys', str(keys)], check=True)
     print('Signed target-files: ' + str(signed))
     print('Signed OTA: ' + str(ota))
     print('Images: ' + ', '.join(str(out / (n + '.img')) for n in ('vbmeta', 'vbmeta_system', 'boot', 'recovery')))

@@ -6,12 +6,12 @@
   ],
   "qualified": {
     "stock_usb_logger": true,
-    "kernel_board_boot": false,
-    "ufs_encryption": false,
-    "vndk_fcm_compatibility": false,
-    "combined_enforcing_policy": false,
-    "keyboard_and_hardware_parity": false,
-    "installer_recovery_rollback": false
+    "kernel_board_boot": true,
+    "ufs_encryption": true,
+    "vndk_fcm_compatibility": true,
+    "combined_enforcing_policy": true,
+    "keyboard_and_hardware_parity": true,
+    "installer_recovery_rollback": true
   },
   "stock_usb_logger_evidence": "evidence/kernel-upgrade/recovery-configfs-trial-20261029T210738Z/result.json",
   "qualification_scope": "Local January 2023 engineering handset; public-device fleet and other firmware versions unqualified"

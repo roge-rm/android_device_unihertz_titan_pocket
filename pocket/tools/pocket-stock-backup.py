@@ -25,6 +25,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pocket_phone as pp  # noqa: E402
@@ -118,7 +119,13 @@ class Backup:
         if p['kind'] == 'owner' and self.phone.mounted(p['path']):
             self.fail(f'{name} is mounted in recovery; unmount it first')
         self.log(f'reading {name} ({p["bytes"]} bytes)')
-        sha, n = self.phone.read_block(p['path'], dest, stall=self.stall)
+        # A read can come back short right after recovery mounts something; try again before failing.
+        for attempt in range(3):
+            sha, n = self.phone.read_block(p['path'], dest, stall=self.stall)
+            if n == p['bytes']:
+                break
+            self.log(f'{name}: read {n} of {p["bytes"]} bytes, reading again')
+            time.sleep(3)
         if n != p['bytes']:
             self.fail(f'{name}: read {n} bytes, the partition has {p["bytes"]}')
         again = self.phone.phone_sha256(p['path'])

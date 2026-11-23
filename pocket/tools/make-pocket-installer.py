@@ -8,7 +8,7 @@ Takes boot.img, recovery.img and vbmeta.img from the release folder, system.img 
 from its signed target-files zip, and the vendor payload and pocket_vendor.sh from its signed
 OTA zip (the same files an OTA applies). The OTA's boot and recovery must match the folder's.
 Adds the installer tools, configs/stock-backup.json, configs/release-gates.json, the launchers
-and README.txt from tools/installer/, and manifest.json with every file's sha256 and the write
+README.txt and extras/README.txt from tools/installer/, and manifest.json with every file's sha256 and the write
 plan, which validate-pocket-install.py checks here and again on the owner's computer.
 
 Refuses any file whose sha256 is a known Unihertz file: the camerapostalgo files and stock
@@ -38,7 +38,7 @@ CHUNK = 1024 * 1024
 
 TOOL_FILES = ['pocket_phone.py', 'pocket-install.py', 'pocket-stock-backup.py', 'pocket-stock-restore.py',
               'pocket-vendor-apply.py', 'validate-pocket-install.py']
-LAUNCHERS = ['install.sh', 'install.command', 'install.bat', 'README.txt']
+LAUNCHERS = ['install.sh', 'install.command', 'install.bat', 'README.txt', 'extras/README.txt']
 EXECUTABLE = {'install.sh', 'install.command', 'tools/pocket-install.py'}
 # Write order: our recovery in LK, then system and product in fastbootd, then LK.
 PLAN = [('recovery', 'bootloader'), ('system', 'fastbootd'), ('product', 'fastbootd'),
@@ -190,6 +190,7 @@ def stage(release, work, gates_path):
         data = (TEMPLATES / rel).read_bytes().replace(b'\r\n', b'\n')
         if rel.endswith('.bat') or rel.endswith('.txt'):
             data = data.replace(b'\n', b'\r\n')
+        (work / rel).parent.mkdir(parents=True, exist_ok=True)
         (work / rel).write_bytes(data)
         files[rel] = hashlib.sha256(data).hexdigest()
 

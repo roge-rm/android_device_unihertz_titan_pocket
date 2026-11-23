@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+// Stashes a Magisk patched boot for each OTA, flashed by ota/pocket_magisk.sh in recovery.
+
+sh_binary {
+    name: "pocket-magisk-stash",
+    src: "pocket_magisk_stash.sh",
+    system_ext_specific: true,
+}

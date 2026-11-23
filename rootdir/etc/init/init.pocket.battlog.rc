@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # OCV run logger (battlog/). Start with setprop persist.vendor.pocket.battlog 1, stop with 0.
 # The logger sets done or abort itself at the end.
+# The device path, as init can't follow the /sys/class/rtc link (sysfs_rtc).
+on boot
+    chown system system /sys/devices/platform/1000d000.pwrap/1000d000.pwrap:mt6358-pmic/mt6358-rtc/rtc/rtc0/wakealarm
+
 on post-fs-data
     mkdir /data/misc/pocket_battlog 0755 system system
 
