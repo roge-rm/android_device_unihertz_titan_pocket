@@ -42,6 +42,9 @@ uid 0 and exports __system_property_get, and that nothing else differs from v12.
 For v14 it runs the v13 checks against the v13 image, and checks that the cccifsd and mtkpower rc
 files are stock minus the listed lines, init.mt6771.rc loses the three mkdir lines, the vendor CIL is
 v13 plus the listed lines, and that nothing else differs from v13.
+For v15 it runs the v14 checks, and checks that only /lib64/libpocketcammeta.so differs from v14.
+For v16 it runs the v15 checks, and checks that only /etc/fstab.mt6771 differs from v15, in the
+microSD line alone.
 Reads only; writes scratch under the output directory and removes it.
 """
 import argparse
@@ -75,6 +78,8 @@ V9_IMAGE = OV.OVERLAY_DIR / 'v9/vendor.img'  # also rebuilt in place; v10 checks
 V11_IMAGE = OV.OVERLAY_DIR / 'v11/vendor.img'  # v12 checks it against its record
 V12_IMAGE = OV.OVERLAY_DIR / 'v12/vendor.img'  # v13 checks it against its record
 V13_IMAGE = OV.OVERLAY_DIR / 'v13/vendor.img'  # v14 checks it against its record
+V14_IMAGE = OV.OVERLAY_DIR / 'v14/vendor.img'  # v15 checks it against its record
+V15_IMAGE = OV.OVERLAY_DIR / 'v15/vendor.img'  # v16 checks it against its record
 V10_IMAGE = OV.OVERLAY_DIR / 'v10/vendor.img'  # also rebuilt in place; v11 checks it against its record
 V4_SHA256 = 'e2a230ac4f741b97b93fac56bd076c61c83142a6a0209b0ebbb2155c17bd4a12'
 
@@ -342,6 +347,8 @@ def main():
     ap.add_argument('--v11-image', type=Path, default=V11_IMAGE)
     ap.add_argument('--v12-image', type=Path, default=V12_IMAGE)
     ap.add_argument('--v13-image', type=Path, default=V13_IMAGE)
+    ap.add_argument('--v14-image', type=Path, default=V14_IMAGE)
+    ap.add_argument('--v15-image', type=Path, default=V15_IMAGE)
     ap.add_argument('--composition-record', type=Path, default=OV.COMPOSITION_RECORD)
     ap.add_argument('--stock-vendor', type=Path)
     ap.add_argument('--policy-install', type=Path, default=OV.POLICY_INSTALL)
@@ -353,18 +360,20 @@ def main():
     args.image = args.image or OV.OVERLAY_DIR / args.version / 'vendor.img'
     args.stock_vendor = args.stock_vendor or OV.stock_vendor_for(args.version)[0]
     stock_sha = OV.stock_vendor_for(args.version)[1]
-    v2 = args.version in ('v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
-    v3 = args.version in ('v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
-    v4 = args.version in ('v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
-    v5 = args.version in ('v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
-    v6 = args.version in ('v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
-    v7 = args.version in ('v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
-    v8 = args.version in ('v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14')
-    v9 = args.version in ('v9', 'v10', 'v11', 'v12', 'v13', 'v14')
-    v10 = args.version in ('v10', 'v11', 'v12', 'v13', 'v14')
-    v11 = args.version in ('v11', 'v12', 'v13', 'v14')
-    v13 = args.version in ('v13', 'v14')
-    v14 = args.version == 'v14'
+    v2 = args.version in ('v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16')
+    v3 = args.version in ('v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16')
+    v4 = args.version in ('v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16')
+    v5 = args.version in ('v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16')
+    v6 = args.version in ('v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16')
+    v7 = args.version in ('v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16')
+    v8 = args.version in ('v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16')
+    v9 = args.version in ('v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16')
+    v10 = args.version in ('v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16')
+    v11 = args.version in ('v11', 'v12', 'v13', 'v14', 'v15', 'v16')
+    v13 = args.version in ('v13', 'v14', 'v15', 'v16')
+    v14 = args.version in ('v14', 'v15', 'v16')
+    v15 = args.version in ('v15', 'v16')
+    v16 = args.version == 'v16'
     cam_added = set(OV.CAM_ADDED) if v11 else set()
     teed_added = {OV.TEED_SHIM} if v13 else set()
     if v11:
@@ -409,7 +418,7 @@ def main():
     record_path = out_dir / 'record.json'
     record = json.loads(record_path.read_text()) if record_path.exists() else {}
     image_sha = OV.sha256(args.image)
-    r.check('stock image is the pinned ' + ('May 2024' if args.version in ('v12', 'v13', 'v14') else 'January') + ' vendor image', OV.sha256(args.stock_vendor) == stock_sha)
+    r.check('stock image is the pinned ' + ('May 2024' if args.version in ('v12', 'v13', 'v14', 'v15', 'v16') else 'January') + ' vendor image', OV.sha256(args.stock_vendor) == stock_sha)
     r.check('image matches its record', record.get('image', {}).get('sha256') == image_sha
             and record.get('version', 'v1') == args.version, image_sha)
 
@@ -599,7 +608,9 @@ def main():
             # v3 is v2 apart from the two keymaster files, v4 is v3 apart from the flash recovery rc,
             # v5 is v4 apart from the modules and the vendor CIL.
             v12 = args.version == 'v12'
-            base_image, base_sha, base_files, bn = ((args.v13_image, None, {OV.INIT_RC, OV.CCCIFSD_RC, OV.MTKPOWER_RC, f'{OV.SELINUX}/vendor_sepolicy.cil'}, 'v13') if v14
+            base_image, base_sha, base_files, bn = ((args.v15_image, None, {OV.FSTAB}, 'v15') if v16
+                                                    else (args.v14_image, None, {'/lib64/libpocketcammeta.so'}, 'v14') if v15
+                                                    else (args.v13_image, None, {OV.INIT_RC, OV.CCCIFSD_RC, OV.MTKPOWER_RC, f'{OV.SELINUX}/vendor_sepolicy.cil'}, 'v13') if v14
                                                     else (args.v12_image, None, {OV.TEED, OV.FSTAB} | teed_added, 'v12') if v13
                                                     else (args.v11_image, None, set(), 'v11') if v12
                                                     else (args.v10_image, None, v11_files | cam_added, 'v10') if v11
@@ -611,7 +622,7 @@ def main():
                                                     else (args.v4_image, V4_SHA256, v5_files, 'v4') if v5
                                                     else (args.v3_image, V3_SHA256, v4_files, 'v3') if v4
                                                     else (V2_IMAGE, V2_SHA256, v3_files, 'v2'))
-            base_what = {'v13': 'init.mt6771.rc, the cccifsd and mtkpower rc files and the vendor CIL', 'v12': 'patched teed, the teed shim and the fstab', 'v11': 'files where May stock differs from January stock', 'v10': 'camerahalserver.rc, file contexts and the added launcher and shim', 'v9': 'vendor CIL and file contexts', 'v8': 'vendor CIL, file contexts, init.mt6771.rc and the fuelgauged rc', 'v7': 'build.prop', 'v6': 'video codec list', 'v5': 'vendor manifest and keymaster rc', 'v2': 'vendor manifest and keymaster rc', 'v3': 'flash recovery rc',
+            base_what = {'v15': 'microSD fstab line', 'v14': 'camera metadata shim', 'v13': 'init.mt6771.rc, the cccifsd and mtkpower rc files and the vendor CIL', 'v12': 'patched teed, the teed shim and the fstab', 'v11': 'files where May stock differs from January stock', 'v10': 'camerahalserver.rc, file contexts and the added launcher and shim', 'v9': 'vendor CIL and file contexts', 'v8': 'vendor CIL, file contexts, init.mt6771.rc and the fuelgauged rc', 'v7': 'build.prop', 'v6': 'video codec list', 'v5': 'vendor manifest and keymaster rc', 'v2': 'vendor manifest and keymaster rc', 'v3': 'flash recovery rc',
                          'v4': 'six connectivity modules' + (', module index files' if v5_files - {
                              f'{OV.MODULE_DIR}/{m}.ko' for m in OV.CONN_MODULES} - {f'{OV.SELINUX}/vendor_sepolicy.cil'}
                              else '') + ' and the vendor CIL'}[bn]
@@ -667,6 +678,12 @@ def main():
                               + (('/etc', '/etc/vintf/manifest') if v7 else ()) and set(d) == {'size'}):
                     base_diff.append({p: d})
             r.check(f'metadata and labels equal {bn} for every inode', not base_diff, base_diff[:20] or None)
+            if v16:
+                old_tab = read_file(base_fs, OV.FSTAB, scratch).decode().split('\n')
+                new_tab = read_file(new_fs, OV.FSTAB, scratch).decode().split('\n')
+                tab_diff = [(a, b) for a, b in zip(old_tab, new_tab) if a != b]
+                r.check('fstab is v15 with only the microSD line moved to 11240000.msdc',
+                        len(old_tab) == len(new_tab) and tab_diff == [(OV.STOCK_SD_LINE, OV.SD_LINE)], tab_diff)
             old_man = read_file(old_fs, OV.VINTF_MANIFEST, scratch).decode().split('\n')
             new_man = read_file(new_fs, OV.VINTF_MANIFEST, scratch).decode().split('\n')
             at = [i for i in range(len(old_man)) if old_man[i:i + len(OV.KM_HAL_BLOCK)] == OV.KM_HAL_BLOCK]

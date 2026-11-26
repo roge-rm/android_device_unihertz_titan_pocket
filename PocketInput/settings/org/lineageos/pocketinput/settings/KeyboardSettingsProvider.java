@@ -20,7 +20,7 @@ public final class KeyboardSettingsProvider extends ContentProvider {
         try {
             String value = getContext().getSharedPreferences(PREFS, 0).getString(KEY, null);
             if (value != null) {
-                setPadScroll(KeyboardSettingsCodec.decode(value).swipeMode == KeyboardSettings.SwipeMode.SCROLL);
+                setPadMode(KeyboardSettingsCodec.decode(value).swipeMode);
             }
         } catch (RuntimeException e) {
             Log.w(TAG, "Could not apply the saved pad mode", e);
@@ -28,13 +28,13 @@ public final class KeyboardSettingsProvider extends ContentProvider {
         return true;
     }
     /** init starts and stops pocket_padd on this property. Needs the system uid (platform key). */
-    static boolean setPadScroll(boolean on) {
+    static boolean setPadMode(KeyboardSettings.SwipeMode mode) {
         try {
             Class.forName("android.os.SystemProperties").getMethod("set", String.class, String.class)
-                    .invoke(null, "persist.sys.pocket.pad_scroll", on ? "1" : "0");
+                    .invoke(null, "persist.sys.pocket.pad_scroll", KeyboardSettings.padProperty(mode));
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            Log.w(TAG, "Could not set the pad scroll property", e);
+            Log.w(TAG, "Could not set the pad mode property", e);
             return false;
         }
     }

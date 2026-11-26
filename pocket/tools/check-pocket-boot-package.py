@@ -34,10 +34,10 @@ V5_RAMDISK = BULK / 'artifacts/firstboot-5.10-v5stream/ramdisk.img'
 MiB = 1 << 20
 # keyboard.dtb from prepare-pocket-keyboard-board.py, as recorded in firstboot-board-keyboard.json.
 KEYBOARD_BOARD = BULK / 'artifacts/firstboot-5.10/board/keyboard.dtb'
-KEYBOARD_BOARD_SHA = '8c98f6835baeca29d1acf0f7f6d8aedc05a99434c1f0c1e56c2bd849295e019d'
+KEYBOARD_BOARD_SHA = '69d84575804ae50959c9a48a5488660ebf653c403e9810e615d7c272b2592133'
 # The modem-on board (MODEM_PORT.md M1): keyboard.dtb with mdcldma, ap/md_ccif0 and md_auxadc okay, trial M only.
 MODEM_ON_BOARD = BULK / 'artifacts/firstboot-5.10/board/keyboard-modem-on.dtb'
-MODEM_ON_BOARD_SHA = 'a888531a30c9dc26aea51c32c34d63a7b8528080931b183c91ff78f189a22588'
+MODEM_ON_BOARD_SHA = '6ddd04f39cd35495bfaf603d78508426b171891b0ddd2f46a5cbd4c539ee1cd7'
 MODEM_NODES = ['/mdcldma@10014000', '/ap_ccif0@10209000', '/md_ccif0@1020a000', '/md_auxadc']
 
 

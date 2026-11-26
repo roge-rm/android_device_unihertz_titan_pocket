@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <!-- SystemUI's doze service lights the screen for new notifications. Stock leaves this empty.
+         The LCD has no low-power doze mode, so the pulse turns the panel fully on. -->
+    <string name="config_dozeComponent" translatable="false">com.android.systemui/com.android.systemui.doze.DozeService</string>
+
+    <!-- Wake for notifications on by default. -->
+    <bool name="config_dozeEnabled">true</bool>
+
+    <!-- Pulse brightness. Stock 0.0 is the lowest backlight step, too dim to read. -->
+    <item name="config_screenBrightnessDozeFloat" format="float" type="dimen">0.3</item>
+    <integer name="config_screenBrightnessDoze">77</integer>
+</resources>

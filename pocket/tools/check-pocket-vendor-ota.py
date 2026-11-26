@@ -9,7 +9,8 @@ the package. Then runs the OTA's own pocket_vendor.sh, under dash with the build
 vendor trees dumped from images, with the image's real free blocks and inodes:
   - the May 2024 stock vendor: apply must give the overlay image file for file (content,
     owner, mode and label) and a second apply must change nothing
-  - an earlier overlay built on May (v12) must give the overlay too, and an overlay phone
+  - an earlier overlay from before encrypted /data (v12) must be refused with nothing written,
+    the previous encrypted overlay (v14 for v15) must give the overlay, and an overlay phone
     must get no writes
   - the January 2023 stock vendor, and the May vendor with one rc changed: both must fail
     with nothing written
@@ -315,12 +316,18 @@ def main():
     ap.add_argument('--january', type=Path, default=JANUARY, help='January 2023 stock vendor.img')
     ap.add_argument('--overlay', type=Path, default=OV.OVERLAY_DIR / VO.VERSION / 'vendor.img')
     ap.add_argument('--older', type=Path, default=OV.OVERLAY_DIR / 'v12' / 'vendor.img',
-                    help='an earlier overlay built on May')
+                    help='an earlier overlay built on May, from before encrypted /data')
+    ap.add_argument('--previous', type=Path, help='the previous overlay version, which must be brought up to date '
+                    '(default: the version before the payload\'s, if built on May with encrypted /data)')
     ap.add_argument('--work', type=Path, default=ROOT / 'build/vendor-ota-check')
     ap.add_argument('--report', type=Path)
     args = ap.parse_args()
     if sha256(args.base) != VO.BASE_SHA256:
         fail('base is not the pinned May 2024 vendor')
+    if args.previous is None:
+        encrypted = OV.VERSIONS[OV.VERSIONS.index(VO.ENCRYPTED_SINCE):OV.VERSIONS.index(VO.VERSION)]
+        earlier = [img for v, img in VO.history(VO.VERSION) if v in encrypted]
+        args.previous = earlier[-1] if earlier else None
     results = {'ota': str(args.ota), 'ota_sha256': sha256(args.ota), 'device_accessed': False}
 
     work = args.work
@@ -355,6 +362,8 @@ def main():
     scratch.mkdir()
     want = VO.tree(args.overlay, scratch / 'overlay')
     trees = {'may': VO.tree(args.base, scratch / 'may'), 'older': VO.tree(args.older, scratch / 'older')}
+    if args.previous:
+        trees['previous'] = VO.tree(args.previous, scratch / 'previous')
 
     def regular(t):
         return {p for p, m in t.items() if m['type'] == 'regular'}
@@ -420,6 +429,16 @@ def main():
         fail(f'apply on the overlay was not a no-op: rc {rc} {out} {ops}')
     results['overlay_apply'] = {'rc': rc, 'output': out, 'writes': 0, 'metadata_set': len(meta)}
     shutil.rmtree(root)
+    # The previous encrypted overlay, as on a phone one release back: brought up to date.
+    if args.previous:
+        r, prev, prev_img, _, _ = full_run('previous', args.previous, trees['previous'], trees_dir)
+        expect = sorted(p for p, e in entries.items()
+                        if (trees['previous'].get(p) or {}).get('sha256') != e['target_sha256'])
+        if r['changed_paths'] != len(expect):
+            fail(f'apply on the previous overlay changed {r["changed_paths"]} paths, the manifest changes {len(expect)}')
+        results['previous_overlay_apply'] = dict(r, image=str(args.previous), expected_changes=expect)
+        shutil.rmtree(prev)
+        prev_img.unlink()
     # An overlay from before encrypted /data: refused with the wipe message, nothing written.
     older = trees_dir / 'older'
     rdump(args.older, older)

@@ -8,7 +8,7 @@ ROOT=Path(__file__).resolve().parent.parent
 SHARED=pocket_paths.platform_source()
 BULK=pocket_paths.build_root()
 KERNEL=Path(os.environ.get('POCKET_KERNEL_SOURCE',str(ROOT/'tools/kernel-source/upgrade-5.10')))
-ALLOW={'plat_30.0.cil','30.0.compat.cil','plat_pub_policy.cil','plat_sepolicy.cil','secilc','checkpolicy','PocketInputCore','PocketInputEditorAdapter','PocketInputSettings','nothing','LatinIME'}
+ALLOW={'plat_30.0.cil','30.0.compat.cil','plat_pub_policy.cil','plat_sepolicy.cil','secilc','checkpolicy','PocketInputCore','PocketInputEditorAdapter','PocketInputSettings','nothing','LatinIME','Aperture','PocketDozeFrameworkOverlay'}
 def check_fmradio(fmradio,shared=None):
  """Stop unless the FMRadio override holds exactly the files recorded in fmradio-patch.json and the shared source still has the originals."""
  shared=shared or SHARED
@@ -78,6 +78,11 @@ def command(targets,probe=False):
  check_override(pin,'frameworks/base','keyguard-pin-patch.json','tools/stage-pocket-keyguard-pin.py')
  for item in sorted(pin.rglob('*')):
   if item.is_file():args.extend(['--ro-bind',str(item),str(view/'frameworks/base'/item.relative_to(pin))])
+ # Aperture preview fills a square screen, from tools/stage-pocket-aperture.py.
+ aperture=ROOT/'artifacts/build-overrides/Aperture'
+ check_override(aperture,'packages/apps/Aperture','aperture-patch.json','tools/stage-pocket-aperture.py')
+ for item in sorted(aperture.rglob('*')):
+  if item.is_file():args.extend(['--ro-bind',str(item),str(view/'packages/apps/Aperture'/item.relative_to(aperture))])
  # Audio policy swaps the vendor Bluetooth module for sysbta, from tools/stage-pocket-audiopolicy.py.
  audiopolicy=ROOT/'artifacts/build-overrides/frameworks-av'
  check_override(audiopolicy,'frameworks/av','audiopolicy-patch.json','tools/stage-pocket-audiopolicy.py')
@@ -88,14 +93,15 @@ def command(targets,probe=False):
  check_override(halaudio,'system/sepolicy','audiopolicy-sepolicy-patch.json','tools/stage-pocket-audiopolicy.py')
  for item in sorted(halaudio.rglob('*')):
   if item.is_file():args.extend(['--ro-bind',str(item),str(view/'system/sepolicy'/item.relative_to(halaudio))])
- # Pocket key hook in frameworks/base, from tools/stage-pocket-framework.py. The policy
- # directory gets a tmpfs so the new PocketKeyHooks.java has somewhere to go.
+ # Pocket key hook in frameworks/base, from tools/stage-pocket-framework.py. The policy and
+ # wm directories get a tmpfs so the new PocketKeyHooks.java and PocketRotation.java have
+ # somewhere to go.
  framework=ROOT/'artifacts/build-overrides/frameworks-base'
  if framework.exists():
-  policy='services/core/java/com/android/server/policy'
-  overlay('frameworks/base/'+policy,{p.name:p for p in sorted((framework/policy).iterdir()) if p.is_file()})
+  dirs=[framework/'services/core/java/com/android/server'/d for d in ('policy','wm')]
+  for d in dirs:overlay('frameworks/base/'+str(d.relative_to(framework)),{p.name:p for p in sorted(d.iterdir()) if p.is_file()})
   for item in sorted(framework.rglob('*')):
-   if item.is_file() and item.parent!=framework/policy:args.extend(['--ro-bind',str(item),str(view/'frameworks/base'/item.relative_to(framework))])
+   if item.is_file() and item.parent not in dirs:args.extend(['--ro-bind',str(item),str(view/'frameworks/base'/item.relative_to(framework))])
  for name,value in {'PATH':os.environ.get('POCKET_HOST_TOOLS',str(ROOT/'tools/build-deps/usr/bin'))+':'+os.environ.get('PATH',''),'OUT_DIR':'out','TMPDIR':str(BULK/'tmp'),'HOME':str(BULK/'home'),'TARGET_PRODUCT':'titan_pocket_policy_audit','TARGET_BUILD_VARIANT':'userdebug','TARGET_RELEASE':'bp4a','PYTHONDONTWRITEBYTECODE':'1','BUILD_USERNAME':'pocket-builder','BUILD_HOSTNAME':'pocket-source-audit','USE_RBE':'false','ALLOW_MISSING_DEPENDENCIES':'false'}.items():args.extend(['--setenv',name,value])
  args.extend(['--chdir',str(view)])
  if probe:

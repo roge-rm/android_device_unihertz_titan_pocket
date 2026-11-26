@@ -4,8 +4,10 @@
 // advertises RAW at 4672x3504 but its min frame and stall durations only have a
 // RAW row for 4000x3000, which apps such as GCam reject. An orphan RAW duration
 // row (a size with no RAW stream configuration) is rewritten in place to the
-// advertised size, taking the JPEG value at that size, so the entry count and
-// buffer layout stay the same.
+// advertised size, with min frame duration 33333333 ns and stall 0, so the entry
+// count and buffer layout stay the same. On that camera the JPEG, YUV, PRIVATE
+// and YV12 sizes up to the RAW size that list a min frame duration over 50 ms
+// get 33333333 ns too, so they show up in getOutputSizes().
 //
 // The HAL calls sort_camera_metadata() on the static metadata right after
 // converting it (MetadataProvider::constructStaticMetadata in
@@ -88,33 +90,70 @@ static int is_raw_size(const int32_t (*sizes)[2], int count, int64_t w, int64_t 
     return 0;
 }
 
-static void fix_durations(camera_metadata_t *m, uint32_t tag, const char *name,
-                          const int32_t (*sizes)[2], int count) {
+// Camera 0's full-size sensor mode runs at about 30.6 ms a frame. Android treats an output size
+// slower than 50 ms as high resolution on a BURST_CAPTURE device and leaves it out of
+// getOutputSizes(), so RAW gets this and the sizes below get it where they are slower.
+#define RAW_MIN_DURATION_NS 33333333LL
+#define SLOW_NS 50000000LL
+#define FORMAT_IMPL_DEFINED 0x22
+#define FORMAT_YUV_420_888 0x23
+#define FORMAT_YV12 0x32315659
+static const int64_t speedup_formats[] = {FORMAT_BLOB, FORMAT_IMPL_DEFINED, FORMAT_YUV_420_888,
+                                          FORMAT_YV12};
+
+// Returns 1 if an orphan RAW row was rewritten (camera 0).
+static int fix_durations(camera_metadata_t *m, uint32_t tag, const char *name,
+                         const int32_t (*sizes)[2], int count) {
     camera_metadata_entry_t e;
     if (real_find(m, tag, &e) != 0 || e.type != TYPE_INT64 || e.count % 4)
-        return;
+        return 0;
+    int is_min = tag == SCALER_MIN_DURATIONS;
     int64_t *rows = e.data.i64;
+    int fixed = 0;
     for (int s = 0; s < count; s++) {
         int64_t w = sizes[s][0], h = sizes[s][1];
         if (find_row(rows, e.count, FORMAT_RAW_SENSOR, w, h))
             continue;
-        int64_t *jpeg = find_row(rows, e.count, FORMAT_BLOB, w, h);
         int64_t *orphan = NULL;
         for (size_t i = 0; i + 4 <= e.count && !orphan; i += 4)
             if (rows[i] == FORMAT_RAW_SENSOR && !is_raw_size(sizes, count, rows[i + 1], rows[i + 2]))
                 orphan = rows + i;
-        if (!jpeg || !orphan) {
-            LOGW("%s: no RAW row for %lldx%lld and no %s to take one from", name,
-                 (long long)w, (long long)h, jpeg ? "orphan RAW row" : "JPEG row");
+        if (!orphan) {
+            LOGW("%s: no RAW row for %lldx%lld and no orphan RAW row to take one from", name,
+                 (long long)w, (long long)h);
             continue;
         }
+        int64_t ns = is_min ? RAW_MIN_DURATION_NS : 0;
         LOGI("%s: RAW %lldx%lld %lld ns replaces RAW %lldx%lld %lld ns", name, (long long)w,
-             (long long)h, (long long)jpeg[3], (long long)orphan[1], (long long)orphan[2],
+             (long long)h, (long long)ns, (long long)orphan[1], (long long)orphan[2],
              (long long)orphan[3]);
         orphan[1] = w;
         orphan[2] = h;
-        orphan[3] = jpeg[3];
+        orphan[3] = ns;
+        fixed = 1;
     }
+    if (!fixed || !is_min)
+        return fixed;
+    // Output sizes the full-size mode covers get the same frame duration when slower than SLOW_NS.
+    int64_t maxw = 0, maxh = 0;
+    for (int s = 0; s < count; s++) {
+        if (sizes[s][0] > maxw)
+            maxw = sizes[s][0];
+        if (sizes[s][1] > maxh)
+            maxh = sizes[s][1];
+    }
+    for (size_t i = 0; i + 4 <= e.count; i += 4) {
+        int64_t *r = rows + i;
+        int listed = 0;
+        for (size_t f = 0; f < sizeof(speedup_formats) / sizeof(speedup_formats[0]); f++)
+            listed |= r[0] == speedup_formats[f];
+        if (!listed || r[1] > maxw || r[2] > maxh || r[3] <= SLOW_NS)
+            continue;
+        LOGI("%s: format 0x%llx %lldx%lld %lld ns -> %lld ns", name, (long long)r[0],
+             (long long)r[1], (long long)r[2], (long long)r[3], RAW_MIN_DURATION_NS);
+        r[3] = RAW_MIN_DURATION_NS;
+    }
+    return fixed;
 }
 
 static void fix_raw(camera_metadata_t *m) {

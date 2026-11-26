@@ -9,6 +9,7 @@
 # reset, so it doesn't unbind the whole gadget and adb with it until the host next configures it
 # or a new system_server opens ep0.
 on post-fs-data
+    setprop sys.pocket.usb_bound 0
     chmod 0775 /dev/usb-ffs
     mkdir /dev/usb-ffs/mtp 0770 mtp mtp
     mkdir /dev/usb-ffs/ptp 0770 mtp mtp
@@ -26,9 +27,16 @@ on property:sys.usb.config=mtp && property:sys.usb.configfs=1
     trigger pocket-usb-mtp
 on property:sys.usb.config=ptp && property:sys.usb.configfs=1
     trigger pocket-usb-ptp
-on property:sys.usb.ffs.ready=1 && property:sys.usb.config=mtp,adb && property:sys.usb.configfs=1
+# Our unbind restarts adbd's ffs, which sets sys.usb.ffs.ready to 1 again and would run the adb
+# triggers again in a loop until the switch times out. sys.pocket.usb_bound lets them run once per
+# switch; the HAL sets sys.usb.config to none before each switch, which clears it.
+on property:sys.usb.config=none
+    setprop sys.pocket.usb_bound 0
+on property:sys.usb.ffs.ready=1 && property:sys.usb.config=mtp,adb && property:sys.usb.configfs=1 && property:sys.pocket.usb_bound=0
+    setprop sys.pocket.usb_bound 1
     trigger pocket-usb-mtp-adb
-on property:sys.usb.ffs.ready=1 && property:sys.usb.config=ptp,adb && property:sys.usb.configfs=1
+on property:sys.usb.ffs.ready=1 && property:sys.usb.config=ptp,adb && property:sys.usb.configfs=1 && property:sys.pocket.usb_bound=0
+    setprop sys.pocket.usb_bound 1
     trigger pocket-usb-ptp-adb
 
 on pocket-usb-mtp

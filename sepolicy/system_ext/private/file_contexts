@@ -8,6 +8,7 @@
 /(system_ext|system/system_ext)/bin/hw/android\.hardware\.security\.keymint-service\.pocket u:object_r:hal_keymint_system_exec:s0
 # Keyboard touchpad swipe scroll (packages/PocketInput/pad).
 /(system_ext|system/system_ext)/bin/pocket_padd u:object_r:pocket_padd_exec:s0
+/dev/socket/pocket_pad u:object_r:pocket_pad_socket:s0
 # System-side Bluetooth audio HAL.
 /system/bin/hw/android\.hardware\.bluetooth\.audio-service-system u:object_r:hal_audio_sysbta_exec:s0
 # Power HAL (power/), libperfmgr with powerhint.json.

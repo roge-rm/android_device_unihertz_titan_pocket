@@ -1,0 +1,487 @@
+--- a/packages/apps/Aperture/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/packages/apps/Aperture/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -10,11 +10,15 @@ import android.app.KeyguardManager
+ import android.content.ClipData
+ import android.content.Intent
+ import android.content.pm.ActivityInfo
++import android.content.res.ColorStateList
+ import android.graphics.BitmapFactory
+ import android.graphics.Color
+ import android.graphics.Rect
+ import android.graphics.drawable.AnimatedVectorDrawable
+ import android.graphics.drawable.ColorDrawable
++import android.graphics.drawable.Drawable
++import android.graphics.drawable.GradientDrawable
++import android.graphics.drawable.RippleDrawable
+ import android.icu.text.DecimalFormat
+ import android.net.Uri
+ import android.os.Build
+@@ -27,6 +31,7 @@ import android.util.Log
+ import android.view.GestureDetector
+ import android.view.KeyEvent
+ import android.view.MotionEvent
++import android.view.View
+ import android.view.ViewGroup
+ import android.view.WindowManager
+ import android.widget.Button
+@@ -80,7 +85,9 @@ import kotlinx.coroutines.flow.collect
+ import kotlinx.coroutines.flow.collectLatest
+ import kotlinx.coroutines.guava.await
+ import kotlinx.coroutines.launch
++import kotlinx.coroutines.suspendCancellableCoroutine
+ import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeoutOrNull
+ import org.lineageos.aperture.ext.camera2CameraControl
+ import org.lineageos.aperture.ext.flashMode
+ import org.lineageos.aperture.ext.mapToRange
+@@ -140,6 +147,7 @@ import org.lineageos.aperture.viewmodels.CameraViewModel
+ import java.io.ByteArrayInputStream
+ import java.io.FileNotFoundException
+ import java.io.InputStream
++import kotlin.coroutines.resume
+ import kotlin.math.abs
+ import kotlin.reflect.safeCast
+ import androidx.camera.core.CameraState as CameraXCameraState
+@@ -362,6 +370,161 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+     private val launchedViaVoiceIntent
+         get() = isVoiceInteractionRoot && intent.hasCategory(Intent.CATEGORY_VOICE)
+ 
++    private var squareLayout = false
++    private var bottomInset = 0
++    private var modeRowRecording = false
++    private val hideModeRow = Runnable {
++        cameraModeSelectorLayout.animate().alpha(0f).withEndAction {
++            cameraModeSelectorLayout.isInvisible = true
++        }
++    }
++
++    // Stock background and tint of the buttons that get a dark circle on square screens
++    private val stockButtonLooks = mutableMapOf<View, Pair<Drawable?, ColorStateList?>>()
++
++    /**
++     * When the window is close to square (height/width under 1.5) the preview takes the full
++     * height and the bars draw over it on a translucent dark background. Taller windows keep
++     * the stock layout.
++     */
++    private fun updateSquareLayout(width: Int, height: Int) {
++        if (width <= 0 || height <= 0) {
++            return
++        }
++
++        val square = height.toFloat() / width < 1.5f
++        val bars = listOf<View>(
++            secondaryBottomBarLayout,
++            findViewById(R.id.primaryBarLayout),
++            cameraModeSelectorLayout,
++        )
++        val params = viewFinder.layoutParams as ConstraintLayout.LayoutParams
++        val overlaid = params.bottomToBottom == ConstraintLayout.LayoutParams.PARENT_ID
++        if (square == overlaid) {
++            return
++        }
++
++        viewFinder.updateLayoutParams<ConstraintLayout.LayoutParams> {
++            if (square) {
++                bottomToTop = ConstraintLayout.LayoutParams.UNSET
++                bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
++            } else {
++                bottomToBottom = ConstraintLayout.LayoutParams.UNSET
++                bottomToTop = R.id.secondaryBottomBarLayout
++            }
++        }
++
++        // The zoom slider and top bar sit above the mode row, which floats over the preview
++        zoomLevel.updateLayoutParams<ConstraintLayout.LayoutParams> {
++            if (square) {
++                bottomToBottom = ConstraintLayout.LayoutParams.UNSET
++                bottomToTop = R.id.cameraModeSelectorLayout
++            } else {
++                bottomToTop = ConstraintLayout.LayoutParams.UNSET
++                bottomToBottom = R.id.viewFinder
++            }
++        }
++        secondaryTopBarLayout.updateLayoutParams<ConstraintLayout.LayoutParams> {
++            bottomToTop = if (square) R.id.cameraModeSelectorLayout else R.id.secondaryBottomBarLayout
++        }
++
++        // Smaller, mostly see-through bars. The lens row sits over the preview with no
++        // background, its side buttons get their own dark circle so they show on bright scenes.
++        val dp = resources.displayMetrics.density
++        fun px(value: Int) = (value * dp).toInt()
++
++        secondaryBottomBarLayout.updateLayoutParams<ConstraintLayout.LayoutParams> {
++            this.height = px(if (square) 52 else 72)
++        }
++        secondaryBottomBarLayout.getChildAt(0).visibility =
++            if (square) View.INVISIBLE else View.VISIBLE
++        listOf<View>(findViewById(R.id.proButton), findViewById(R.id.flashButton)).forEach {
++            if (square) {
++                stockButtonLooks.getOrPut(it) { it.background to it.backgroundTintList }
++                it.backgroundTintList = null
++                it.background = RippleDrawable(
++                    ColorStateList.valueOf(0x40FFFFFF),
++                    GradientDrawable().apply {
++                        shape = GradientDrawable.OVAL
++                        setColor(0x66000000)
++                    },
++                    null
++                )
++            } else {
++                stockButtonLooks.remove(it)?.let { (background, tint) ->
++                    it.background = background
++                    it.backgroundTintList = tint
++                }
++            }
++        }
++
++        val primaryBar = bars[1]
++        primaryBar.setPadding(0, px(if (square) 6 else 16), 0, 0)
++        // Scaled when drawn, the shutter drawable doesn't shrink with its view
++        shutterButton.scaleX = if (square) 0.86f else 1f
++        shutterButton.scaleY = shutterButton.scaleX
++        listOf<View>(galleryButtonCardView, flipCameraButton).forEach {
++            it.updateLayoutParams<ConstraintLayout.LayoutParams> {
++                this.width = px(if (square) 50 else 60)
++                this.height = this.width
++            }
++        }
++        cameraModeSelectorLayout.getChildAt(0).setPadding(
++            px(16), px(if (square) 4 else 16), px(16), px(if (square) 4 else 16)
++        )
++
++        secondaryBottomBarLayout.background = null
++        listOf(primaryBar, cameraModeSelectorLayout).forEach {
++            it.background = if (square) ColorDrawable(0x66000000) else null
++        }
++
++        // The primary bar takes the bottom, the mode row floats above the lens row
++        squareLayout = square
++        primaryBar.updateLayoutParams<ConstraintLayout.LayoutParams> {
++            if (square) {
++                bottomToTop = ConstraintLayout.LayoutParams.UNSET
++                bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
++            } else {
++                bottomToBottom = ConstraintLayout.LayoutParams.UNSET
++                bottomToTop = R.id.cameraModeSelectorLayout
++            }
++        }
++        cameraModeSelectorLayout.updateLayoutParams<ConstraintLayout.LayoutParams> {
++            if (square) {
++                bottomToBottom = ConstraintLayout.LayoutParams.UNSET
++                bottomToTop = R.id.secondaryBottomBarLayout
++            } else {
++                bottomToTop = ConstraintLayout.LayoutParams.UNSET
++                bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
++            }
++        }
++        updateBottomInset()
++        showModeRow()
++    }
++
++    private fun updateBottomInset() {
++        findViewById<View>(R.id.primaryBarLayout).updateLayoutParams<ViewGroup.MarginLayoutParams> {
++            bottomMargin = if (squareLayout) bottomInset else 0
++        }
++        cameraModeSelectorLayout.updateLayoutParams<ViewGroup.MarginLayoutParams> {
++            bottomMargin = if (squareLayout) 0 else bottomInset
++        }
++    }
++
++    /**
++     * On square screens the mode row shows for a moment after the mode changes and stays up
++     * while recording, as it holds the recording time. Elsewhere it always shows.
++     */
++    private fun showModeRow() {
++        cameraModeSelectorLayout.removeCallbacks(hideModeRow)
++        cameraModeSelectorLayout.animate().cancel()
++        cameraModeSelectorLayout.isInvisible = false
++        cameraModeSelectorLayout.alpha = 1f
++        if (squareLayout && !viewModel.cameraState.value.isRecordingVideo) {
++            cameraModeSelectorLayout.postDelayed(hideModeRow, 1500)
++        }
++    }
++
+     @Suppress("ClickableViewAccessibility")
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+@@ -415,10 +578,11 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+             val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+ 
+             cameraModeSelectorLayout.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+-                bottomMargin = insets.bottom
+                 leftMargin = insets.left
+                 rightMargin = insets.right
+             }
++            bottomInset = insets.bottom
++            updateBottomInset()
+ 
+             capturePreviewLayout.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+                 bottomMargin = insets.bottom
+@@ -429,6 +593,11 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+             windowInsets
+         }
+ 
++        // Fill the window with the preview on near-square screens
++        mainLayout.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
++            updateSquareLayout(right - left, bottom - top)
++        }
++
+         // Set secondary top bar button callbacks
+         aspectRatioButton.setOnClickListener { viewModel.cyclePhotoAspectRatio() }
+         videoQualityButton.setOnClickListener { viewModel.cycleVideoQuality() }
+@@ -733,6 +902,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+ 
+                 // Update camera mode selector
+                 cameraModeSelectorLayout.setCurrentCameraMode(cameraMode)
++                showModeRow()
+             }
+         }
+ 
+@@ -883,6 +1053,10 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+ 
+                 // Update camera mode selector
+                 cameraModeSelectorLayout.setCameraState(cameraState)
++                if (cameraState.isRecordingVideo != modeRowRecording) {
++                    modeRowRecording = cameraState.isRecordingVideo
++                    showModeRow()
++                }
+             }
+         }
+ 
+@@ -1160,6 +1334,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                     when (photoAspectRatio) {
+                         AspectRatio.RATIO_4_3 -> R.string.aspect_ratio_4_3
+                         AspectRatio.RATIO_16_9 -> R.string.aspect_ratio_16_9
++                        CameraConfiguration.Photo.RATIO_1_1 -> R.string.aspect_ratio_1_1
+                         else -> throw Exception("Unknown aspect ratio $photoAspectRatio")
+                     }
+                 )
+@@ -1454,10 +1629,61 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+         }
+     }
+ 
++    /**
++     * 1:1 photos get a square viewfinder that fills and crops, other modes fit the whole frame.
++     * Returns once the viewfinder has its new size, so the next bind takes its viewport.
++     */
++    private suspend fun updateViewFinderShape(cameraConfiguration: CameraConfiguration) {
++        val square = cameraConfiguration is CameraConfiguration.Photo
++                && cameraConfiguration.photoAspectRatio == CameraConfiguration.Photo.RATIO_1_1
++        val ratio = if (square) "1:1" else null
++
++        viewFinder.scaleType = when (square) {
++            true -> PreviewView.ScaleType.FILL_CENTER
++            false -> PreviewView.ScaleType.FIT_CENTER
++        }
++
++        val params = viewFinder.layoutParams as ConstraintLayout.LayoutParams
++        if (params.dimensionRatio == ratio) {
++            return
++        }
++
++        viewFinder.updateLayoutParams<ConstraintLayout.LayoutParams> {
++            dimensionRatio = ratio
++        }
++
++        if (!viewFinder.isAttachedToWindow) {
++            return
++        }
++
++        // Wait for the layout, then a post so PreviewView's own listener has passed on the
++        // new viewport. The timeout covers a layout that never comes.
++        withTimeoutOrNull(1000L) {
++            suspendCancellableCoroutine { continuation ->
++                val listener = object : View.OnLayoutChangeListener {
++                    override fun onLayoutChange(
++                        v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int
++                    ) {
++                        v.removeOnLayoutChangeListener(this)
++                        v.post {
++                            if (continuation.isActive) {
++                                continuation.resume(Unit)
++                            }
++                        }
++                    }
++                }
++                viewFinder.addOnLayoutChangeListener(listener)
++                continuation.invokeOnCancellation {
++                    viewFinder.removeOnLayoutChangeListener(listener)
++                }
++            }
++        }
++    }
++
+     /**
+      * Rebind cameraProvider use cases
+      */
+-    private fun bindCameraUseCases(cameraConfiguration: CameraConfiguration) {
++    private suspend fun bindCameraUseCases(cameraConfiguration: CameraConfiguration) {
+         require(viewModel.cameraState.value == CameraState.IDLE) {
+             "Trying to rebind camera while camera is not in IDLE state"
+         }
+@@ -1466,9 +1692,13 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+         previewBlurView.freeze()
+         previewBlurView.isVisible = true
+ 
+-        // Unbind previous use cases
++        // Unbind previous use cases, captures wait until the bind below
++        viewModel.cameraUnbound = true
+         viewModel.cameraController.unbind()
+ 
++        // Reshape the viewfinder while unbound, so the new size doesn't rebind the old setup
++        updateViewFinderShape(cameraConfiguration)
++
+         // Hide grid until preview is ready
+         gridView.alpha = 0f
+ 
+@@ -1490,6 +1720,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+             }) not supported by camera ${cameraConfiguration.camera.cameraId}"
+         }
+ 
++        // Preview keeps CameraX's default shape outside photo mode
++        viewModel.cameraController.previewResolutionSelector = null
++
+         // Initialize the use case we want and set its properties
+         val cameraUseCases = when (cameraConfiguration) {
+             is CameraConfiguration.Photo -> {
+@@ -1521,11 +1754,17 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                     PhotoOutputFormat.RAW_JPEG -> ImageCapture.OUTPUT_FORMAT_RAW_JPEG
+                 }
+ 
++                // 1:1 streams 4:3 and the viewport crops it square
++                val streamAspectRatio = when (cameraConfiguration.photoAspectRatio) {
++                    CameraConfiguration.Photo.RATIO_1_1 -> AspectRatio.RATIO_4_3
++                    else -> cameraConfiguration.photoAspectRatio
++                }
++
+                 viewModel.cameraController.imageCaptureResolutionSelector =
+                     ResolutionSelector.Builder()
+                         .setAspectRatioStrategy(
+                             AspectRatioStrategy(
+-                                cameraConfiguration.photoAspectRatio,
++                                streamAspectRatio,
+                                 AspectRatioStrategy.FALLBACK_RULE_AUTO,
+                             )
+                         )
+@@ -1538,6 +1777,17 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                         )
+                         .build()
+ 
++                // Preview in the photo's aspect ratio, so the viewfinder shows the frame
++                viewModel.cameraController.previewResolutionSelector =
++                    ResolutionSelector.Builder()
++                        .setAspectRatioStrategy(
++                            AspectRatioStrategy(
++                                streamAspectRatio,
++                                AspectRatioStrategy.FALLBACK_RULE_AUTO,
++                            )
++                        )
++                        .build()
++
+                 CameraController.IMAGE_CAPTURE
+             }
+ 
+@@ -1615,6 +1865,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+ 
+         // Bind camera controller to lifecycle
+         viewModel.cameraController.bindToLifecycle(this)
++        viewModel.cameraUnbound = false
+ 
+         // Wait for camera to be ready
+         lifecycleScope.launch {
+--- a/packages/apps/Aperture/app/src/main/java/org/lineageos/aperture/models/CameraConfiguration.kt
++++ b/packages/apps/Aperture/app/src/main/java/org/lineageos/aperture/models/CameraConfiguration.kt
+@@ -71,7 +71,7 @@ sealed interface CameraConfiguration {
+     /**
+      * Photo mode configuration.
+      *
+-     * @param photoAspectRatio The [AspectRatio.Ratio] to use
++     * @param photoAspectRatio The [AspectRatio.Ratio] to use, or [RATIO_1_1]
+      * @param enableHighResolution Whether to enable high resolution or not
+      * @param photoCaptureMode The `ImageCapture.CAPTURE_MODE_*` to use
+      * @param photoOutputFormat The [PhotoOutputFormat] to use
+@@ -86,6 +86,14 @@ sealed interface CameraConfiguration {
+         val photoOutputFormat: PhotoOutputFormat,
+     ) : CameraConfiguration {
+         override val cameraMode = CameraMode.PHOTO
++
++        companion object {
++            /**
++             * Square photos. CameraX has no 1:1 [AspectRatio], so this streams 4:3 and the
++             * viewfinder's viewport crops it. Kept clear of the [AspectRatio] values.
++             */
++            const val RATIO_1_1 = 100
++        }
+     }
+ 
+     /**
+--- a/packages/apps/Aperture/app/src/main/java/org/lineageos/aperture/repositories/PreferencesRepository.kt
++++ b/packages/apps/Aperture/app/src/main/java/org/lineageos/aperture/repositories/PreferencesRepository.kt
+@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.SharingStarted
+ import kotlinx.coroutines.flow.flowOn
+ import kotlinx.coroutines.flow.shareIn
+ import org.lineageos.aperture.ext.preferenceFlow
++import org.lineageos.aperture.models.CameraConfiguration
+ import org.lineageos.aperture.models.CameraFacing
+ import org.lineageos.aperture.models.CameraMode
+ import org.lineageos.aperture.models.ColorCorrectionAberrationMode
+@@ -263,6 +264,7 @@ class PreferencesRepository(
+         enumToPreferenceValue = mapOf(
+             AspectRatio.RATIO_4_3 to "4_3",
+             AspectRatio.RATIO_16_9 to "16_9",
++            CameraConfiguration.Photo.RATIO_1_1 to "1_1",
+         ),
+     ).asPreferenceHolder()
+ 
+--- a/packages/apps/Aperture/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
++++ b/packages/apps/Aperture/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+@@ -1024,9 +1024,15 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+         )
+     }
+ 
++    /**
++     * True while the activity has the camera unbound to reshape the viewfinder.
++     * The controller throws on capture until it binds again.
++     */
++    var cameraUnbound = false
++
+     fun takePhoto() {
+-        // Bail out if a photo is already being taken
+-        if (cameraState.value == CameraState.TAKING_PHOTO) {
++        // Bail out if a photo is already being taken or the camera is rebinding
++        if (cameraState.value == CameraState.TAKING_PHOTO || cameraUnbound) {
+             return
+         }
+ 
+@@ -1156,6 +1162,11 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+     }
+ 
+     fun captureVideo() {
++        // The controller throws on recording until it binds again
++        if (cameraUnbound) {
++            return
++        }
++
+         if (cameraState.value != CameraState.IDLE) {
+             if (cameraController.isRecording) {
+                 // Stop the current recording session.
+@@ -1407,7 +1418,8 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+         updateConfiguration<CameraConfiguration.Photo> { cameraConfiguration ->
+             val newAspectRatio = when (cameraConfiguration.photoAspectRatio) {
+                 AspectRatio.RATIO_4_3 -> AspectRatio.RATIO_16_9
+-                AspectRatio.RATIO_16_9 -> AspectRatio.RATIO_4_3
++                AspectRatio.RATIO_16_9 -> CameraConfiguration.Photo.RATIO_1_1
++                CameraConfiguration.Photo.RATIO_1_1 -> AspectRatio.RATIO_4_3
+                 else -> AspectRatio.RATIO_4_3
+             }
+ 
+--- a/packages/apps/Aperture/app/src/main/res/values/strings.xml
++++ b/packages/apps/Aperture/app/src/main/res/values/strings.xml
+@@ -27,6 +27,7 @@
+ 
+     <string name="aspect_ratio_4_3" translatable="false">4:3</string>
+     <string name="aspect_ratio_16_9" translatable="false">16:9</string>
++    <string name="aspect_ratio_1_1" translatable="false">1:1</string>
+ 
+     <string name="video_quality_sd" translatable="false">480p</string>
+     <string name="video_quality_hd" translatable="false">720p</string>

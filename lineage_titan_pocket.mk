@@ -22,6 +22,8 @@ PRODUCT_PACKAGES += PocketKeyboardLayout
 PRODUCT_PACKAGES += PocketNavFrameworkOverlay PocketNavLineageOverlay
 # Notification light on the MT6370 RGB LED; the charger's own indicator shows charging.
 PRODUCT_PACKAGES += PocketLightsFrameworkOverlay PocketLightsLineageOverlay
+# Screen lights for a few seconds on new notifications (ambient display).
+PRODUCT_PACKAGES += PocketDozeFrameworkOverlay
 # Bigger bouncer keys for the 720x720 screen.
 PRODUCT_PACKAGES += PocketKeyguardOverlay
 # Updater reads the owner repo's feed.
@@ -40,6 +42,8 @@ PRODUCT_PACKAGES += pocket-magisk-stash
 PRODUCT_PACKAGES += pocket_padd
 # Keyboard light, FUNC1/FUNC2 presses and the pad key guard in system_server (patches/android/0004).
 PRODUCT_SYSTEM_PROPERTIES += ro.pocket.input_policy=true
+# Panic on a task stuck 120 s. llkd.rc writes hung_task_panic from these, and turns it off without them.
+PRODUCT_SYSTEM_PROPERTIES += ro.khungtask.enable=true ro.khungtask.timeout=120
 # Silence the audio HAL's speech messenger while there is no CCCI driver: it retries
 # /dev/ccci_aud every 10 ms forever (about 100 lines a second). Drop this with CCCI.
 PRODUCT_PRODUCT_PROPERTIES += log.tag.SpeechMessengerNormal=S
@@ -47,6 +51,9 @@ PRODUCT_PRODUCT_PROPERTIES += log.tag.SpeechMessengerNormal=S
 PRODUCT_PACKAGES += PocketFingerprintFrameworkOverlay
 PRODUCT_COPY_FILES += \
     device/unihertz/titan_pocket/rootdir/etc/permissions/pocket-no-face.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/permissions/pocket-no-face.xml
+# Apps' orientation requests rotate the panel in the large display modes too.
+PRODUCT_COPY_FILES += \
+    device/unihertz/titan_pocket/rootdir/etc/display_settings.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/display_settings.xml
 # Software KeyMint on system_ext, off by default. Set POCKET_SOFTWARE_KEYMINT=true only
 # together with vendor overlay v5, which keeps the TrustKernel Keymaster 4.0 HAL off
 # (KEYMASTER_PORT.md). Overlay v6 and the default build use the TEE Keymaster.
@@ -72,6 +79,7 @@ PRODUCT_COPY_FILES += \
     device/unihertz/titan_pocket/rootdir/etc/init/init.pocket.usb.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/init.pocket.usb.rc \
     device/unihertz/titan_pocket/rootdir/etc/init/init.pocket.torch.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/init.pocket.torch.rc \
     device/unihertz/titan_pocket/rootdir/etc/init/init.pocket.power.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/init.pocket.power.rc \
+    device/unihertz/titan_pocket/rootdir/etc/init/init.pocket.lockup.rc:$(TARGET_COPY_OUT_SYSTEM)/etc/init/init.pocket.lockup.rc \
     device/unihertz/titan_pocket/rootdir/etc/init/init.pocket.battlog.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/init.pocket.battlog.rc \
     device/unihertz/titan_pocket/rootdir/etc/fstab.mt6771:$(TARGET_COPY_OUT_RAMDISK)/first_stage_ramdisk/fstab.mt6771 \
     device/unihertz/titan_pocket/rootdir/etc/fstab.mt6771:$(TARGET_COPY_OUT_SYSTEM)/etc/fstab.mt6771 \

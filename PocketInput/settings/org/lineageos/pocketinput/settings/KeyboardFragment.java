@@ -119,8 +119,7 @@ public final class KeyboardFragment extends SettingsBasePreferenceFragment
         }
         mCurrent = next;
         context.getContentResolver().notifyChange(KeyboardSettingsProvider.URI, null);
-        if (SWIPES.equals(key) && !KeyboardSettingsProvider.setPadScroll(
-                swipe == KeyboardSettings.SwipeMode.SCROLL)) {
+        if (SWIPES.equals(key) && !KeyboardSettingsProvider.setPadMode(swipe)) {
             Toast.makeText(context, R.string.pad_failed, Toast.LENGTH_SHORT).show();
         }
         return true;

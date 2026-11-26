@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Host test of the swipe-scroll gesture. Exits non-zero on the first failure.
+// Host test of the swipe gesture, daemon mode and cursor records. Exits non-zero on the first failure.
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <vector>
 
@@ -113,6 +114,42 @@ int main() {
         check(f.down(), "tracking id is down");
         f.trackingId(-1);
         check(!f.down(), "tracking id -1 is up");
+    }
+    // Daemon mode from persist.sys.pocket.pad_scroll.
+    {
+        using pocketpad::Mode;
+        check(pocketpad::parseMode("1") == Mode::SCROLL, "mode 1 scroll");
+        check(pocketpad::parseMode("2") == Mode::CURSOR, "mode 2 cursor");
+        check(pocketpad::parseMode("0") == Mode::NONE, "mode 0 none");
+        check(pocketpad::parseMode("") == Mode::NONE, "unset none");
+        check(pocketpad::parseMode("12") == Mode::NONE, "junk none");
+    }
+    // Cursor records: little-endian int32 type, x, y. PadEventStreamTest decodes these bytes.
+    {
+        uint8_t b[pocketpad::kRecordBytes];
+        pocketpad::encodeRecord(pocketpad::REC_SIZE, 720, 360, b);
+        const uint8_t size[] = {0, 0, 0, 0, 0xd0, 2, 0, 0, 0x68, 1, 0, 0};
+        bool same = true;
+        for (int i = 0; i < pocketpad::kRecordBytes; i++) same = same && b[i] == size[i];
+        check(same, "size record bytes");
+        pocketpad::encodeRecord(pocketpad::recordType(Output::MOVE), 300, -1, b);
+        const uint8_t move[] = {2, 0, 0, 0, 0x2c, 1, 0, 0, 0xff, 0xff, 0xff, 0xff};
+        same = true;
+        for (int i = 0; i < pocketpad::kRecordBytes; i++) same = same && b[i] == move[i];
+        check(same, "move record bytes");
+        check(pocketpad::recordType(Output::DOWN) == 1 && pocketpad::recordType(Output::UP) == 3,
+              "record types");
+    }
+    // App id of the IME from packages.list.
+    {
+        const std::string list =
+                "com.android.inputmethod.latinx 10099 0 /data/x default 3003\n"
+                "com.android.inputmethod.latin 1010123 0 /data/user/0/x platform:privapp 3003\n"
+                "bad 12a 0 /data/y default\n";
+        check(pocketpad::packageAppId(list, "com.android.inputmethod.latin") == 10123, "app id");
+        check(pocketpad::packageAppId(list, "com.example") == -1, "missing package");
+        check(pocketpad::packageAppId(list, "bad") == -1, "bad uid");
+        check(pocketpad::packageAppId("", "x") == -1, "empty list");
     }
     std::printf("%d pad gesture checks passed\n", checks);
     return 0;

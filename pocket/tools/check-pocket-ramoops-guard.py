@@ -97,9 +97,11 @@ int main(void) {
  for(unsigned field=0;field<10;field++)for(unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);i++) {
   reset();data=good();u64 v=bad[i];
   switch(field){case 0:data.mem_address=v;break;case 1:data.mem_size=v;break;case 2:data.record_size=v;break;case 3:data.console_size=v;break;case 4:data.ftrace_size=v;break;case 5:data.pmsg_size=v;break;case 6:data.mem_type=(unsigned)v;break;case 7:data.flags=(unsigned)v;break;case 8:data.ecc_info.ecc_size=(int)v;break;default:break;}
-  bool expected=data.mem_address==0x54410000 && data.mem_size==0x8f000 && data.record_size==0x1000 && data.console_size==0x40000 && !data.ftrace_size && !data.pmsg_size && !data.mem_type && !data.flags && !data.ecc_info.ecc_size;
+  bool expected=data.mem_address==0x54410000 && data.mem_size==0x8f000 && data.record_size==0x1000 && data.console_size==0x40000 && !data.ftrace_size && (!data.pmsg_size || data.pmsg_size==0x10000) && !data.mem_type && !data.flags && !data.ecc_info.ecc_size;
   assert(ramoops_pocket_layout_ok(&data)==expected);assert(ramoops_pocket_guard(&device,&data)==(expected?0:-EINVAL));refs_zero();cases++;
  }
+ reset();data=good();data.pmsg_size=0x10000;assert(ramoops_pocket_layout_ok(&data));assert(!ramoops_pocket_guard(&device,&data));refs_zero();cases++;
+ reset();data=good();data.pmsg_size=0x10001;assert(!ramoops_pocket_layout_ok(&data));assert(ramoops_pocket_guard(&device,&data)==-EINVAL);refs_zero();cases++;
  for(unsigned kind=0;kind<15;kind++) {
   reset();data=good();int expected=-EINVAL;
   switch(kind){case 0:expected=0;break;case 1:parent_exists=false;expected=-ENODEV;break;case 2:parent.available=false;break;case 3:parent.ac=1;break;case 4:parent.sc=1;break;case 5:parent.ranges=false;break;case 6:parent.range_length=4;break;case 7:parent.prop_error=-EIO;break;case 8:child_count=0;break;case 9:children[0].available=false;break;case 10:children[0].matching=false;break;case 11:children[0].no_map=false;break;case 12:children[0].reusable=true;break;case 13:children[0].address_error=-EIO;break;case 14:child_count=2;children[1]=children[0];break;}

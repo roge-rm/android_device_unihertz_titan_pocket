@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# fsck.exfat on the microSD card reads /sys/dev/block/MAJ:MIN/ (start, partition, removable,
+# the device link, slaves), which resolves under the msdc1 host labelled sysfs_devices_block
+# in genfs_contexts. Read only; fsck carries on without it but logs a denial.
+allow fsck_untrusted sysfs_devices_block:dir r_dir_perms;
+allow fsck_untrusted sysfs_devices_block:file r_file_perms;
+allow fsck_untrusted sysfs_devices_block:lnk_file getattr;

@@ -115,12 +115,12 @@ CONFIG_PM_SLEEP_DEBUG=y
 # CONFIG_PCI is not set
 # CONFIG_DRM is not set
 
-# Persistent kernel log; vendor pmsg/ftrace regions stay reserved.
+# Persistent kernel log and logcat (pmsg, 64 KiB inside our ramoops prefix); the vendor tail stays reserved.
 CONFIG_PSTORE=y
 # CONFIG_PSTORE_DEFLATE_COMPRESS is not set
 CONFIG_PSTORE_RAM=y
 CONFIG_PSTORE_CONSOLE=y
-# CONFIG_PSTORE_PMSG is not set
+CONFIG_PSTORE_PMSG=y
 # CONFIG_PSTORE_FTRACE is not set
 
 # mtk_wdt pinged by the kernel from boot. No rc file starts watchdogd, so the
@@ -225,6 +225,9 @@ CONFIG_FAIR_GROUP_SCHED=y
 # CONFIG_RT_GROUP_SCHED is not set
 CONFIG_CPUSETS=y
 CONFIG_MEMCG=y
+# zram swap for vendor fstab.enableswap (zramsize=55%), as stock.
+CONFIG_ZSMALLOC=y
+CONFIG_ZRAM=y
 CONFIG_BLK_CGROUP=y
 CONFIG_NAMESPACES=y
 CONFIG_UTS_NS=y
@@ -679,9 +682,18 @@ CONFIG_SND_MAX_CARDS=32
 # WIRELESS_EXT and WEXT_PRIV, as stock. cfg80211 built in with testmode, as stock; no mac80211, no rfkill.
 CONFIG_MTK_COMBO=y
 # MMC core for the SDIO exports wmt_drv links (sdio_detect.o and hif_sdio.o are always built), as stock
-# MMC=y. No MMC host driver is built.
+# MMC=y. The microSD slot (SD_CARD_PORT.md) uses mainline mtk-sd, with exFAT and FAT for the cards.
 CONFIG_MMC=y
-# CONFIG_MMC_BLOCK is not set
+CONFIG_MMC_BLOCK=y
+CONFIG_MMC_BLOCK_MINORS=32
+CONFIG_MMC_MTK=y
+CONFIG_EXFAT_FS=y
+CONFIG_EXFAT_DEFAULT_IOCHARSET="utf8"
+CONFIG_VFAT_FS=y
+CONFIG_FAT_DEFAULT_CODEPAGE=437
+CONFIG_NLS_CODEPAGE_437=y
+CONFIG_NLS_ISO8859_1=y
+CONFIG_NLS_UTF8=y
 CONFIG_MTK_COMBO_CHIP_CONSYS_6771=y
 CONFIG_MTK_COMBO_BT=y
 CONFIG_MTK_COMBO_GPS=y
@@ -740,14 +752,16 @@ CONFIG_MTK_MD3_SUPPORT=0
 CONFIG_DEBUG_FS=y
 
 # Lockup reporting (BT_WATCHDOG.md fix 1): soft lockups (a CPU stuck with interrupts on for 20 s) and hung tasks
-# (120 s in D state) print their backtrace to the console, so pstore names the stuck code. Neither panics: the HW
-# watchdog (31 s) still does the reset, and the RCU stall dump (21 s) still prints. No pseudo-NMI or hard-lockup
-# detector: arm64 on 5.10 has neither a perf NMI hard-lockup detector nor an NMI backtrace to use them.
+# (120 s in D state) print their backtrace to the console and panic, so panic=10 resets the phone warm and pstore
+# keeps the log. The HW watchdog (31 s) only fires when the kernel stops pinging it, which a stuck task or one stuck
+# CPU doesn't do. init.rc zeroes the hung task timeout; init.pocket.lockup.rc puts 120 s back and sets
+# panic_on_rcu_stall, which has no config option. No pseudo-NMI or hard-lockup detector: arm64 on 5.10 has
+# neither a perf NMI hard-lockup detector nor an NMI backtrace to use them.
 CONFIG_SOFTLOCKUP_DETECTOR=y
-# CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC is not set
+CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC=y
 CONFIG_DETECT_HUNG_TASK=y
 CONFIG_DEFAULT_HUNG_TASK_TIMEOUT=120
-# CONFIG_BOOTPARAM_HUNG_TASK_PANIC is not set
+CONFIG_BOOTPARAM_HUNG_TASK_PANIC=y
 # Systracker (BT_WATCHDOG.md fix 2): the infra bus tracker at 0x10208000 ends a bus access that hangs for 100 ms
 # (2 s second stage) with a slave error, as stock, so it becomes an oops or SError panic naming the address.
 CONFIG_MTK_SYSTRACKER_V2=y

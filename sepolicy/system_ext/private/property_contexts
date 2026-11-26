@@ -22,3 +22,5 @@ persist.service.agui.extmodule u:object_r:pocket_agui_extmodule_prop:s0 exact st
 init.svc.dplanner-2-0 u:object_r:init_service_status_prop:s0 exact string
 # OCV run logger, set from adb shell and by the logger.
 persist.vendor.pocket.battlog u:object_r:pocket_battlog_prop:s0 exact string
+# Once-per-switch guard in init.pocket.usb.rc, set by init.
+sys.pocket.usb_bound u:object_r:pocket_usb_bound_prop:s0 exact string

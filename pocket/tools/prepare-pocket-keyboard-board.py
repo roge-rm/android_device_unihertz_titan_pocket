@@ -81,8 +81,14 @@ prepare-pocket-storage-tree.py) and enables, with the stock properties as captur
   properties. keyboard.dtb, the default board, keeps them disabled so a boot never starts MD1. The two md1_sim hot plug nodes
   stay disabled: port_rpc finds them by name and reads their properties whatever the status, and their two-cell
   interrupts don't fit the GIC's three, so as platform devices they'd only carry a bad IRQ entry
+- pstore pmsg: /ramoops@54410000 gets pmsg-size 0x10000 (64 KiB, stock's pmsg size) inside the same 0x8f000 prefix,
+  so logcat survives a warm reset. The 79 dump records drop to 63 and the console moves 64 KiB down; the vendor tail
+  stays reserved and untouched
 - IR blaster (IR_PORT.md): /irtx_pwm (mediatek,irtx-pwm) and its two GPIO90 pin states and /pwm@11006000 (mediatek,pwm, PWM1
   memory mode) as stock, plus irtx-supply = the MT6370 mt6370_ldo regulator, given a phandle. irtx@1100d000 stays disabled
+- microSD (SD_CARD_PORT.md): /msdc@11240000 rewritten for mtk-sd (mediatek,mt8183-mmc data), high speed at 50 MHz, no UHS,
+  with two new pin states under /1000b000.pinctrl, card detect by polling (broken-cd), vmch/vmc supplies (vmc held at 3.0 V) and
+  mmc1 in /aliases. Its msdc1@ children and their __symbols__ go; /msdc1_top and /msdc1_ins stay disabled
 Everything else on i2c2, i2c4, i2c5, i2c6 and under /odm stays disabled, and /touch and the auxadc's adc_channel@ child too. Writes keyboard.dtb and keyboard-modem-on.dtb next to
 their .dts and the record evidence/kernel-upgrade/firstboot-board-keyboard.json.
 """
@@ -130,6 +136,9 @@ THERM_CG=10;AUXADC_CG=36;THERM_RESET=0   # INFRACFG_AO_THERM_CG, INFRACFG_AO_AUX
 # mt6577_auxadc as mt6765 (same CON1, DAT0 and MISC layout as stock's mt6771 header, no global idle wait as stock),
 # its clock named main; /charger reads the board NTC on channel 0 as io-channels "bts".
 RTC='/pwrap@1000d000/mt6358-pmic/mt6358_rtc';RTC_IRQ=64
+# pstore: the guarded ramoops node from prepare-pocket-diagnostic-tree.py; ram.c lays out dumps, console, ftrace, pmsg
+# in that order inside its 0x8f000 prefix, and ram-pocket-diagnostic.h accepts this pmsg size.
+RAMOOPS='/ramoops@54410000';PMSG_SIZE=0x10000
 # SSPM IPI core (POWER_PORT.md P7): the stock node, cfgreg and mailboxes 0 to 4 (data 0x100, IN/OUT IRQ at +0x1000),
 # SPI 0xd0 ipc and 0xd3 to 0xd7 mbox0 to 4, level high. reserve-memory-sspm_share stays as stock: no-map, 0x510000,
 # 64 KB aligned, placed by the kernel below 0xa0000000; LK only rewrites its status (okay) and has no debug-only part.
@@ -246,6 +255,16 @@ FL_CORE='/flashlight_core';FL_MT6370='/flashlights_mt6370'
 # IR blaster (IR_PORT.md): the stock nodes, LED power from the MT6370 LDO, which stock switched by register.
 IRTX='/irtx_pwm';IRTX_BLOCK='/irtx@1100d000';PWM_NODE='/pwm@11006000'
 IRTX_STATES={'/1000b000.pinctrl/irtx_gpio_led_def@gpio90':(0x101,0x5a00),'/1000b000.pinctrl/irtx_gpio_led_set@gpio90':(0x102,0x5a01)}
+# microSD (SD_CARD_PORT.md): /msdc@11240000 rewritten for mainline mtk-sd with the MT8183 data, high speed only.
+# Clocks: topckgen msdc30_1_sel (10) on msdcpll_d2 (87), as stock's clk_src 4 assumes; infracfg_ao MSDC1_CG (30) and
+# MSDC1_SCK_CG (41). Pins GPIO 29 to 34 function 1, drive 3 raw, SMT, CMD/DAT pulled up and CLK down with R1R0 = 10
+# (MTK_PUPD_SET_R1R0_10, 102), as stock's msdc_set_pin_mode. Card detect polls (broken-cd): GPIO 3 read high with and
+# without a card while the slot was unpowered, so its polarity is unknown and it is left as the preloader set it.
+MSDC='/msdc@11240000';MSDC_TOP='/msdc1_top@11e10000';MSDC_INS='/msdc1_ins'
+TOPCK_MSDC30_1=10;TOPCK_MSDCPLL_D2=87;INFRA_MSDC1=30;INFRA_MSDC1_SCK=41;VMCH_H=0x1c;VMC_H=0x1d;SD_CD_GPIO=3   # stock cd-gpios, not used yet
+SD_MAX_HZ=50000000;SD_VQMMC_UV=3000000   # no UHS yet: vmc stays at 3.0 V, as stock runs it before a UHS switch
+SD_DEFAULT='/1000b000.pinctrl/msdc1_default';SD_UHS='/1000b000.pinctrl/msdc1_uhs'
+SD_CMD_DAT=[0x1f01,0x2001,0x2201,0x2101,0x1e01];SD_CLK=0x1d01
 # Camera ISP (CAMERA_PORT.md milestone C3): the nodes camera_isp (after camsys), camera_dip (after imgsys) and camera_wpe
 # bind, in DT order, as stock's live tree. camera_isp indexes its devices by probe order, so all ten have to be okay.
 ISP_NODES=['/cam1@1a003000','/cam2@1a004000','/cam3@1a006000','/cam4@1a008000','/camsv1@1a050000','/camsv2@1a051000',
@@ -935,19 +954,66 @@ def main():
  for p in [IRTX,PWM_NODE]+list(IRTX_STATES)+[s+'/pins_cmd_dat' for s in IRTX_STATES]:nodes[p]['status']=okay
  irtx_changed=[IRTX,PWM_NODE]+list(IRTX_STATES)+[s+'/pins_cmd_dat' for s in IRTX_STATES]+([] if ldo in mt6370_changed else [ldo])
 
+ r=nodes[RAMOOPS]
+ assert text(r['compatible'])==['unihertz,titan-pocket-ramoops-diagnostic','ramoops'] and values(r['reg'])==[0,0x54410000,0,0x8f000]
+ assert values(r['console-size'])==[0x40000] and values(r['record-size'])==[0x1000] and values(r['pmsg-size'])==[0] and values(r['ftrace-size'])==[0]
+ r['pmsg-size']=cells(PMSG_SIZE)
+ assert (0x8f000-0x40000-PMSG_SIZE)//0x1000==63
+
+ # microSD: rewrite /msdc@11240000 in place (same name, so sysfs is 11240000.msdc as stock) for mtk-sd.
+ raw=tree['raw'];m=nodes[MSDC];regs_by_name={text(v['regulator-name'])[0]:p for p,v in nodes.items() if 'regulator-name' in v}
+ assert text(m['compatible'])==['mediatek,msdc'] and values(m['reg'])==[0,0x11240000,0,0x10000] and values(m['interrupts'])==[0,78,8]
+ assert values(m['cd-gpios'])==[PIO,SD_CD_GPIO,0] and raw(m['cd_level'])==b'\x01' and raw(m['clk_src'])==b'\x04'
+ assert values(m['vmmc-supply'])==[VMCH_H] and values(m['vqmmc-supply'])==[VMC_H] and values(m['clocks'])==[INFRA_H,INFRA_MSDC1_SCK,INFRA_H,INFRA_MSDC1]
+ assert not enabled(nodes,MSDC) and enabled(live,MSDC) and not enabled(nodes,MSDC_TOP) and not enabled(nodes,MSDC_INS)
+ assert values(nodes[regs_by_name['vmch']]['phandle'])==[VMCH_H] and values(nodes[regs_by_name['vmc']]['phandle'])==[VMC_H]
+ assert enabled(nodes,regs_by_name['vmch']) and enabled(nodes,regs_by_name['vmc'])
+ assert values(nodes[TOPCK]['phandle'])==[TOPCK_H] and values(nodes[INFRA]['phandle'])==[INFRA_H]
+ assert values(nodes[pio]['reg'])[8:12]==[0,0x11e80000,0,0x1000] and text(nodes[pio]['reg-names'])[2]=='iocfg1'
+ assert SD_DEFAULT not in nodes and SD_UHS not in nodes and 'mmc1' not in nodes['/aliases']
+ assert not any(p!=MSDC and 'mediatek,mt8183-mmc' in text(v.get('compatible',strings(''))) for p,v in nodes.items())
+ sd_children=sorted(p for p in nodes if p.startswith(MSDC+'/'))
+ assert sd_children and all(c[len(MSDC)+1:].startswith('msdc1@') for c in sd_children),sd_children
+ for sd_child in sd_children:del nodes[sd_child]
+ # __symbols__ entries for the dropped msdc1@ children go too, so none points at a missing node.
+ sym=nodes['/__symbols__'];sd_symbols=sorted(k for k,v in sym.items() if text(v)[0].startswith(MSDC+'/'))
+ assert sd_symbols and all(text(sym[k])[0] in sd_children for k in sd_symbols),sd_symbols
+ for k in sd_symbols:del sym[k]
+ handles={values(v['phandle'])[0] for v in nodes.values() if 'phandle' in v};sd_default_h,sd_uhs_h=[max(handles)+i for i in (1,2)]
+ def sd_pins(path,h):
+  nodes[path]={'phandle':cells(h),'status':okay}
+  nodes[path+'/pins_cmd_dat']={'pinmux':cells(*SD_CMD_DAT),'drive-strength':cells(3),'input-enable':{'hex':''},
+                               'input-schmitt-enable':{'hex':''},'bias-pull-up':cells(102),'status':okay}
+  nodes[path+'/pins_clk']={'pinmux':cells(SD_CLK),'drive-strength':cells(3),'input-enable':{'hex':''},
+                           'input-schmitt-enable':{'hex':''},'bias-pull-down':cells(102),'status':okay}
+ sd_pins(SD_DEFAULT,sd_default_h);sd_pins(SD_UHS,sd_uhs_h)
+ sd_added=[SD_DEFAULT,SD_DEFAULT+'/pins_cmd_dat',SD_DEFAULT+'/pins_clk',SD_UHS,SD_UHS+'/pins_cmd_dat',SD_UHS+'/pins_clk']
+ flag={'hex':''}
+ nodes[MSDC]={'compatible':strings('mediatek,mt6771-mmc','mediatek,mt8183-mmc'),'reg':cells(0,0x11240000,0,0x1000,0,0x11e10000,0,0x1000),
+              'interrupts':cells(0,78,8),'clocks':cells(TOPCK_H,TOPCK_MSDC30_1,INFRA_H,INFRA_MSDC1,INFRA_H,INFRA_MSDC1_SCK),
+              'clock-names':strings('source','hclk','source_cg'),'assigned-clocks':cells(TOPCK_H,TOPCK_MSDC30_1),
+              'assigned-clock-parents':cells(TOPCK_H,TOPCK_MSDCPLL_D2),'pinctrl-names':strings('default','state_uhs'),
+              'pinctrl-0':cells(sd_default_h),'pinctrl-1':cells(sd_uhs_h),'vmmc-supply':cells(VMCH_H),'vqmmc-supply':cells(VMC_H),
+              'broken-cd':flag,'bus-width':cells(4),'max-frequency':cells(SD_MAX_HZ),
+              'cap-sd-highspeed':flag,'no-mmc':flag,'no-sdio':flag,'disable-wp':flag,'phandle':m['phandle'],'status':okay}
+ vmc=nodes[regs_by_name['vmc']];vmc['regulator-min-microvolt']=cells(SD_VQMMC_UV);vmc['regulator-max-microvolt']=cells(SD_VQMMC_UV)
+ nodes['/aliases']['mmc1']=strings(MSDC)
+ sd_changed=[MSDC,regs_by_name['vmc'],'/aliases','/__symbols__']+sd_added
+
  added=sorted(p for p in nodes if p not in before)
- assert added==sorted([TS_AS_INT,TS_AS_INT+'/pins_cmd_dat']+thermal_added+cpufreq_added+modem_thermal_added+mcdi_added),added
+ assert added==sorted([TS_AS_INT,TS_AS_INT+'/pins_cmd_dat']+thermal_added+cpufreq_added+modem_thermal_added+mcdi_added+sd_added),added
+ assert sorted(p for p in before if p not in nodes)==sd_children
  changed=sorted(p for p in nodes if p not in before or nodes[p]!=before[p])
  assert changed==sorted([KEY,ODM,LED,VIB,PAD,COULOMB,BATTERY]+list(STATES)+[p+'/pins_cmd_dat' for p in STATES]
                         +[TS]+list(TS_STATES)+[p+'/pins_cmd_dat' for p,s in TS_STATES.items() if s[1] is not None]+added
                         +mt6370_changed+[p for p in overlay_changed if p not in mt6370_changed]+[KP,MT_PMIC]
                         +[THERM,TOPRGU]+[MCUCFG]+cpu_nodes+list(regs.values())+[SCP,SCP_DVFS]+audio_nodes+headset_nodes
-                        +[CONSYS,CONSYS_MEM]+consys_pins+nfc+[BTIF,WIFI,BUS_DBG]+list(VCODEC_NODES)+camera_nodes+power_changed+[FP]+fp_pins+MODEM_NODES+mcdi_changed+irtx_changed),changed
+                        +[CONSYS,CONSYS_MEM]+consys_pins+nfc+[BTIF,WIFI,BUS_DBG]+list(VCODEC_NODES)+camera_nodes+power_changed+[FP]+fp_pins+MODEM_NODES+mcdi_changed+irtx_changed+[RAMOOPS]+[p for p in sd_changed if p not in sd_added]),changed
  # validate_providers (storage tree) requires scpsys disabled, which the overlays turn on, so it runs on the
  # board without the overlay changes; check-pocket-disp-dt.py and check-pocket-gpu-dt.py check the overlay nodes' providers.
  # The AFE, consys, mdcldma, seninf_top, the ISP engines, the CCU and venc_jpg take clocks from scpsys (and imgsys, an overlay node), so they
  # are checked here against the full board instead.
- edges=providers({p:(dict(v,status=before[p]['status']) if p in overlay_changed or p in (AFE,CONSYS,MDCLDMA,SENINF_TOP,CCU,JPEG) or p in isp_engines else v) for p,v in nodes.items()},values,enabled)
+ edges=providers({p:(dict(v,status=before[p]['status']) if p in overlay_changed or p in (AFE,CONSYS,MDCLDMA,SENINF_TOP,CCU,JPEG,MSDC) or p in isp_engines else v) for p,v in nodes.items()},values,enabled)
  handles={values(v['phandle'])[0]:p for p,v in nodes.items() if 'phandle' in v}
  cl=values(nodes[AFE]['clocks']);i=0
  while i<len(cl):
@@ -972,6 +1038,12 @@ def main():
  assert ccu_clk==[('/camsys@1a000000',9),('/mmsys_config@14000000',6),('/scpsys@10001000',9)],ccu_clk
  assert enabled(nodes,handles[values(nodes[JPEG]['clocks'])[0]]) and handles[values(nodes[JPEG]['clocks'])[0]]=='/venc_gcon@17000000'
  assert enabled(nodes,handles[values(nodes[CONSYS]['clocks'])[0]]) and enabled(nodes,handles[values(nodes[CONSYS]['memory-region'])[0]])
+ # validate_providers asserts msdc1 is off (it serves the RAM probe trees too), so the SD host's providers are checked here.
+ sd=nodes[MSDC];cl=values(sd['clocks']);i=0;sd_clk=[]
+ while i<len(cl):
+  q=handles[cl[i]];assert enabled(nodes,q),(MSDC,q);sd_clk.append((q,cl[i+1]));i+=1+values(nodes[q]['#clock-cells'])[0]
+ assert sd_clk==[(TOPCK,TOPCK_MSDC30_1),(INFRA,INFRA_MSDC1),(INFRA,INFRA_MSDC1_SCK)],sd_clk
+ for k in ['vmmc-supply','vqmmc-supply','pinctrl-0','pinctrl-1']:assert enabled(nodes,handles[values(sd[k])[0]]),(MSDC,k)
  assert all(enabled(nodes,handles[values(nodes[CONSYS][k])[0]]) for k in CONSYS_SUPPLIES)
  assert all(enabled(nodes,handles[values(nodes[CONSYS]['pinctrl-'+str(i)])[0]]) for i in range(4))
 
@@ -1013,6 +1085,8 @@ def main():
  assert all(enabled(after,p) for p in camera_nodes) and not any(enabled(after,p) for p in cam_off)
  assert all(enabled(after,p) for p in irtx_changed) and not enabled(after,IRTX_BLOCK)
  assert values(after[IRTX]['irtx-supply'])==values(after[ldo]['phandle'])==[ldo_h]
+ assert all(enabled(after,p) for p in [MSDC]+sd_added) and not enabled(after,MSDC_TOP) and not enabled(after,MSDC_INS)
+ assert text(after['/aliases']['mmc1'])==[MSDC] and not any(p.startswith(MSDC+'/') for p in after)
  assert {k:values(a[k]) for k in CONSYS_SUPPLIES}=={k:[h] for k,h in CONSYS_SUPPLIES.items()} and values(a['memory-region'])==values(after[CONSYS_MEM]['phandle'])
  assert [values(a['pinctrl-'+str(i)])[0] for i in range(4)]==[values(after[p]['phandle'])[0] for p in CONSYS_PINS]
  off_nodes={p:(dict(v,status=before[p]['status']) if p in MODEM_NODES else v) for p,v in nodes.items()}
@@ -1060,6 +1134,11 @@ def main():
              'irtx':{'node':IRTX,'pwm':PWM_NODE,'pinctrl':dict(zip(['irtx_gpio_led_default','irtx_gpio_led_set'],IRTX_STATES)),
                      'supply':ldo,'supply_phandle':ldo_h,'left_disabled':IRTX_BLOCK,
                      'status':'okay as stock, no property changes except irtx-supply on /irtx_pwm and a phandle on mt6370_ldo'},
+             'microsd':{'node':MSDC,'compatible':'mediatek,mt6771-mmc, mediatek,mt8183-mmc','pinctrl':{'default':SD_DEFAULT,'state_uhs':SD_UHS},
+                        'clocks':'source=topckgen 10 msdc30_1_sel (parent 87 msdcpll_d2) hclk=infracfg_ao 30 source_cg=infracfg_ao 41',
+                        'cd':'polled (broken-cd), GPIO 3 unused and left as the preloader set it','max_frequency':SD_MAX_HZ,'uhs':False,
+                        'vmmc':regs_by_name['vmch'],'vqmmc':regs_by_name['vmc'],'vqmmc_uV':SD_VQMMC_UV,'removed':sd_children,'removed_symbols':sd_symbols,
+                        'left_disabled':[MSDC_TOP,MSDC_INS]},
              'flashlight':{'core':FL_CORE,'mt6370':FL_MT6370,'channels':'1: type 0 ct 0 part 0, 2: type 0 ct 1 part 0, decouple 0','status':'okay as stock, no property changes'},
              'modem':{'nodes':MODEM_NODES,'md_auxadc_channel':4,'status':'okay in board_dtb_modem_on, disabled in board_dtb (default)','left_disabled':MD_SIM_NODES},
              'power':{'rtc':RTC,'rtc_irq':RTC_IRQ,'auxadc':AUXADC,'auxadc_compatible':AUXADC_COMPAT,'bts_consumer':CHARGER,'bts_channel':BTS_CHANNEL,
@@ -1097,6 +1176,7 @@ def main():
            '/vdec@16020000 and /venc@17020000 are enabled with the stock live properties; the videocodec driver binds vdec_gcon@16000000 (already okay) and reads their reg and IRQ',
            '/btif@1100c000 is enabled with the stock live properties: three IRQs, the AP DMA TX and RX channel registers and the infracfg_ao btif and apdma clocks',
            '/fingerprint and its 18 pin states are enabled with the stock live properties, plus spi0@1100a000\'s clocks; spi0 stays disabled, unlike stock, since 5.10 has no SPI0 driver and its registers are secure only. The SPI0 source clock stock used is inferred from the 4.14 spi driver setting parent-clk, not read on the phone',
+           '/msdc@11240000 is rewritten for mtk-sd at high speed only (50 MHz, no UHS, vmc held at 3.0 V) with card detect by polling, since GPIO 3 read high with and without a card while the slot was unpowered; MSDCPLL is left at the rate the preloader set, msdc30_1_sel only gets the msdcpll_d2 parent; the PMIC VMCH fast-off (0x1d70) is not set. Whether mtk-sd runs on MT6771 is for SD_CARD_PORT.md device test A',
            'mt6358_rtc is enabled as stock; rtc-mt6397 takes its registers and IRQ from the MT6358 mfd cell',
            'sspm@10440000 is enabled with the stock live properties for the SSPM IPI core (POWER_PORT.md P7); reserve-memory-sspm_share is unchanged (no-map, 0x510000, placed by the kernel); whether SSPM answers PLT_INIT is for device test 8',
            'sleep@10006000 and sleep_reg_md@1000f000 are enabled with the stock live properties for the SPM base driver (POWER_PORT.md P11a); whether ATF reports the PCM firmware ready on our boot is for P11 device test 1',

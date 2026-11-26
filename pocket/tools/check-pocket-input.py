@@ -23,16 +23,18 @@ def main():
   keys=subprocess.run(['java','-ea','-cp',tmp,'org.lineageos.pocketinput.PocketKeyPolicyTest'],capture_output=True,text=True,check=True)
   # Display mode table, custom limits and confirm or revert for PocketDisplayMode.
   modes=subprocess.run(['java','-ea','-cp',tmp,'org.lineageos.pocketinput.DisplayModesTest'],capture_output=True,text=True,check=True)
+  # Per-app rotation setting and mode table for PocketRotation.
+  rotation=subprocess.run(['java','-ea','-cp',tmp,'org.lineageos.pocketinput.RotationModesTest'],capture_output=True,text=True,check=True)
   # Swipe-scroll gesture of the native pad daemon, built and run on the host.
   pad=package/'pad'
   subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror','-o',tmp+'/pad_gesture_test',str(pad/'pad_gesture.cpp'),str(pad/'pad_gesture_test.cpp')],check=True)
   gesture=subprocess.run([tmp+'/pad_gesture_test'],capture_output=True,text=True,check=True)
-  result.stdout+=guard.stdout+keys.stdout+modes.stdout+gesture.stdout
+  result.stdout+=guard.stdout+keys.stdout+modes.stdout+rotation.stdout+gesture.stdout
   subprocess.run(['javac','--release','11','-Xlint:all','-Werror','-cp',str(sdk)+':'+tmp,'-d',tmp]+[str(p) for p in android],check=True)
   artifact=ROOT/'artifacts/pocket-input/PocketInput.jar';artifact.parent.mkdir(parents=True,exist_ok=True)
   with zipfile.ZipFile(artifact,'w',compression=zipfile.ZIP_DEFLATED) as archive:
    for p in sorted(Path(tmp).rglob('*.class')):
-    if p.name.startswith(('KeyboardControllerTest','PadKeyGuardTest','PocketKeyPolicyTest','DisplayModesTest')):continue
+    if p.name.startswith(('KeyboardControllerTest','PadKeyGuardTest','PocketKeyPolicyTest','DisplayModesTest','RotationModesTest')):continue
     item=zipfile.ZipInfo(str(p.relative_to(tmp)),date_time=(1980,1,1,0,0,0));item.compress_type=zipfile.ZIP_DEFLATED
     archive.writestr(item,p.read_bytes())
  record={'result':result.stdout.strip(),'sources':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sources+android+native},'android_sdk_adapter_compile':str(sdk),'artifact':{'path':str(artifact.relative_to(ROOT)),'sha256':hashlib.sha256(artifact.read_bytes()).hexdigest()},'core_light_api26_compile':True,'android_platform_build':False,'device_accessed':False,'limits':['Host-tested core and SDK-compiled adapter only: no input service, IME integration, settings UI or hardware backend installed','No optical latency, battery, international IME or application compatibility qualification']}

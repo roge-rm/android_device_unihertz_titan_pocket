@@ -9,6 +9,14 @@ import java.util.Objects;
 /** Immutable settings; persistence/UI belongs to the eventual device integration. */
 public final class KeyboardSettings {
     public enum SwipeMode { OFF, SCROLL, CURSOR }
+    /** Value of persist.sys.pocket.pad_scroll for pocket_padd: 0 off, 1 scroll, 2 cursor. */
+    public static String padProperty(SwipeMode mode) {
+        switch (mode) {
+            case SCROLL: return "1";
+            case CURSOR: return "2";
+            default: return "0";
+        }
+    }
     public static final int SHIFT = 1, ALT = 2, CTRL = 4, META = 8;
     public final SwipeMode swipeMode;
     public final boolean lightingEnabled;

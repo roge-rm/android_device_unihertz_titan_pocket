@@ -166,6 +166,56 @@
              }
          }
  
+--- a/frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java
++++ b/frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java
+@@ -7494,8 +7494,9 @@
+         if (isRestrictedFixedOrientation(candidateOrientation)) {
+             candidateOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+         }
+-        return mAppCompatController.getOrientationPolicy()
+-                .overrideOrientationIfNeeded(candidateOrientation);
++        // Titan Pocket: the per-app rotation mode, if one is set.
++        return PocketRotation.apply(packageName, mUserId, mAppCompatController
++                .getOrientationPolicy().overrideOrientationIfNeeded(candidateOrientation));
+     }
+ 
+     /**
+--- a/frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
++++ b/frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
+@@ -5945,6 +5945,7 @@
+         mRoot.forAllDisplayPolicies(DisplayPolicy::systemReady);
+         mSnapshotController.systemReady();
+         UiThread.getHandler().post(mSettingsObserver::loadSettings);
++        PocketRotation.start(mContext, this);
+         IVrManager vrManager = IVrManager.Stub.asInterface(
+                 ServiceManager.getService(Context.VR_SERVICE));
+         if (vrManager != null) {
+--- a/frameworks/base/core/java/android/view/inputmethod/InputMethodManager.java
++++ b/frameworks/base/core/java/android/view/inputmethod/InputMethodManager.java
+@@ -4338,6 +4338,13 @@
+                 reason);
+     }
+ 
++    /** Titan Pocket keyboard: Sym goes to the IME, for its symbols page. */
++    private static boolean isPocketKeyboard(KeyEvent event) {
++        final android.view.InputDevice device = event.getDevice();
++        return device != null && !device.isVirtual()
++                && "aw9523-key".equals(device.getName());
++    }
++
+     /**
+      * Dispatches an input event to the IME.
+      *
+@@ -4356,7 +4363,8 @@
+                     KeyEvent keyEvent = (KeyEvent)event;
+                     if (keyEvent.getAction() == KeyEvent.ACTION_DOWN
+                             && keyEvent.getKeyCode() == KeyEvent.KEYCODE_SYM
+-                            && keyEvent.getRepeatCount() == 0) {
++                            && keyEvent.getRepeatCount() == 0
++                            && !isPocketKeyboard(keyEvent)) {
+                         showInputMethodPickerLocked();
+                         return DISPATCH_HANDLED;
+                     }
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/PocketKeyHooks.java
 @@ -0,0 +1,350 @@
@@ -1034,6 +1084,122 @@
 +            return value == null || value.isEmpty() ? 0 : Integer.parseInt(value);
 +        } catch (NumberFormatException e) {
 +            return 0;
++        }
++    }
++}
+--- /dev/null
++++ b/frameworks/base/services/core/java/com/android/server/wm/PocketRotation.java
+@@ -0,0 +1,113 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.server.wm;
++
++import android.content.BroadcastReceiver;
++import android.content.ContentResolver;
++import android.content.Context;
++import android.content.Intent;
++import android.content.IntentFilter;
++import android.database.ContentObserver;
++import android.net.Uri;
++import android.os.Handler;
++import android.os.SystemProperties;
++import android.os.UserHandle;
++import android.provider.Settings;
++import android.util.Slog;
++
++import com.android.server.FgThread;
++import com.android.server.LocalServices;
++import com.android.server.pm.UserManagerInternal;
++
++import java.util.Collection;
++import java.util.Collections;
++import java.util.HashMap;
++import java.util.Map;
++
++import org.lineageos.pocketinput.RotationModes;
++
++/**
++ * Titan Pocket per-app rotation. ActivityRecord.getOverrideOrientation
++ * passes each activity's orientation through apply, which maps it by the package's mode in
++ * the per-user Settings.Secure pocket_rotation_modes (format in RotationModes).
++ *
++ * apply runs under the WM lock, so it only reads sModes, an immutable user to package to mode
++ * map. The observer reads Settings on FgThread, swaps the map in, then updates the display
++ * orientation under the lock. Only started when ro.pocket.input_policy is true.
++ */
++public final class PocketRotation {
++    private static final String TAG = "PocketRotation";
++
++    private static volatile Map<Integer, Map<String, String>> sModes = Collections.emptyMap();
++
++    private final WindowManagerService mWm;
++    private final ContentResolver mResolver;
++
++    private PocketRotation(WindowManagerService wm, Context context) {
++        mWm = wm;
++        mResolver = context.getContentResolver();
++    }
++
++    /** The orientation an activity of packageName for userId uses. Under the WM lock. */
++    static int apply(String packageName, int userId, int orientation) {
++        Map<String, String> modes = sModes.get(userId);
++        return modes == null ? orientation
++                : RotationModes.apply(modes.get(packageName), orientation);
++    }
++
++    /** From WindowManagerService.systemReady. */
++    static void start(Context context, WindowManagerService wm) {
++        if (!SystemProperties.getBoolean("ro.pocket.input_policy", false)) return;
++        Handler handler = FgThread.getHandler();
++        PocketRotation rotation = new PocketRotation(wm, context);
++        rotation.mResolver.registerContentObserverAsUser(
++                Settings.Secure.getUriFor(RotationModes.SETTING), false,
++                new ContentObserver(handler) {
++                    @Override
++                    public void onChange(boolean selfChange, Collection<Uri> uris, int flags,
++                            UserHandle user) {
++                        rotation.reload(user.getIdentifier());
++                    }
++                }, UserHandle.ALL);
++        // A new user can take a removed user's ID.
++        IntentFilter users = new IntentFilter(Intent.ACTION_USER_ADDED);
++        users.addAction(Intent.ACTION_USER_REMOVED);
++        context.registerReceiverAsUser(new BroadcastReceiver() {
++            @Override
++            public void onReceive(Context c, Intent intent) {
++                int user = intent.getIntExtra(Intent.EXTRA_USER_HANDLE, UserHandle.USER_NULL);
++                if (user != UserHandle.USER_NULL) rotation.reload(user);
++            }
++        }, UserHandle.ALL, users, null, handler);
++        handler.post(() -> {
++            for (int user : LocalServices.getService(UserManagerInternal.class).getUserIds()) {
++                rotation.reload(user);
++            }
++        });
++    }
++
++    private void reload(int user) {
++        Map<String, String> modes;
++        try {
++            modes = RotationModes.parse(Settings.Secure.getStringForUser(mResolver,
++                    RotationModes.SETTING, user));
++        } catch (RuntimeException e) {
++            Slog.w(TAG, "Couldn't read " + RotationModes.SETTING + " for user " + user, e);
++            modes = Collections.emptyMap();
++        }
++        Map<Integer, Map<String, String>> all = new HashMap<>(sModes);
++        if (modes.isEmpty()) {
++            if (all.remove(user) == null) return;
++        } else {
++            all.put(user, modes);
++        }
++        sModes = Collections.unmodifiableMap(all);
++        Slog.i(TAG, "User " + user + ": " + modes.size() + " apps with a rotation mode");
++        synchronized (mWm.mGlobalLock) {
++            mWm.mRoot.forAllDisplays(dc -> {
++                if (dc.updateOrientation()) dc.sendNewConfiguration();
++            });
 +        }
 +    }
 +}

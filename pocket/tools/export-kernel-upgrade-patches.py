@@ -1821,6 +1821,8 @@ GROUPS = {
     ],
     # The backlight PWM is active low as stock: disp_pwm_set_backlight_cmdq inverts the level (0 and 1 give 1023).
     '0093-mtk-disp-pwm-active-low.patch': [],
+    # free_unused_memmap keeps the memmap of the pageblock a bank starts in, as upstream 5.14 does.
+    '0094-arm64-free-unused-memmap-pageblock.patch': ['arch/arm64/mm/init.c'],
 }
 
 # The OCV table stays out of the patches: the measured one from tools/make-pocket-oz8806-ocv.py

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace pocketpad {
@@ -74,5 +75,23 @@ class Gesture {
     int downX_ = 0, downY_ = 0;  // where the finger went down
     int lastX_ = 0, lastY_ = 0;  // last frame still inside the threshold, or last sent
 };
+
+// What the daemon does with a drag, from persist.sys.pocket.pad_scroll:
+// "1" scroll through the virtual touchscreen, "2" send it to the Pocket IME
+// to move the text cursor. Anything else is NONE.
+enum class Mode { NONE, SCROLL, CURSOR };
+Mode parseMode(const std::string& value);
+
+// Cursor mode records on the pocket_pad socket, read by PadEventStream in the
+// IME. Each is three little-endian int32: type, x, y. SIZE comes first with
+// the pad's width and height, then DOWN, MOVE and UP with pad units.
+constexpr int kRecordBytes = 12;
+enum RecordType : int32_t { REC_SIZE = 0, REC_DOWN = 1, REC_MOVE = 2, REC_UP = 3 };
+void encodeRecord(int32_t type, int32_t x, int32_t y, uint8_t out[kRecordBytes]);
+int32_t recordType(Output::Type type);
+
+// App id (uid modulo 100000) of a package in /data/system/packages.list
+// contents ("name uid ..." per line), or -1 if it isn't there.
+int packageAppId(const std::string& packagesList, const std::string& name);
 
 }  // namespace pocketpad

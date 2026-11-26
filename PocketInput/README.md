@@ -14,7 +14,7 @@ This new Apache-2.0 code supplies a keyboard policy library, settings applicatio
 
 ## Unfinished hardware/framework integration
 
-Swipe scroll is done by the native daemon `pad/pocket_padd`, which reads `mtk-pad` and sends drags through a uinput touchscreen; `PadKeyGuard` drops letter keys during and just after a drag, in every app, from the framework hook below. See the Swipe scroll section of `TOUCHPAD_PORT.md`. The runtime's own pad entry points and scroll callback are still unused, and cursor swipes have no event route yet.
+Swipe scroll is done by the native daemon `pad/pocket_padd`, which reads `mtk-pad` and sends drags through a uinput touchscreen; `PadKeyGuard` drops letter keys during and just after a drag, in every app, from the framework hook below. See the Swipe scroll section of `TOUCHPAD_PORT.md`. In cursor mode the daemon sends the drags to this IME over `/dev/socket/pocket_pad` and `PocketInputRuntime` feeds them to `KeyboardController`, see the Cursor swipes section there. The runtime's scroll callback is still unused.
 
 The keyboard light, FUNC1 and FUNC2 short and long presses and the pad key guard run in system_server: `framework/PocketKeyHooks.java` is added to `PhoneWindowManager` by `patches/android/0004-pocket-input-framework.patch` (staged by `tools/stage-pocket-framework.py`) and runs `PocketKeyPolicy` from `PocketInputCore`. The light goes through the lights HAL's BUTTONS light. See "Framework key hook" in `KEYBOARD_PORT.md`. `KeyboardLightWriter` and the IME runtime's light path stay unused. Optical latency and power measurements remain open.
 

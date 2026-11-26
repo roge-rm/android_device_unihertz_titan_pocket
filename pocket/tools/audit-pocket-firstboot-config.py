@@ -71,6 +71,10 @@ ADB_PATH={
  'TRUSTKERNEL_TEE_RAM_DIAGNOSTIC':('y','SHM ownership guard stays on'),
  'PSTORE_RAM':('y','ramoops for a failed run'),
  'PSTORE_CONSOLE':('y','console in ramoops'),
+ 'PSTORE_PMSG':('y','logcat in pmsg-ramoops, so it survives a warm reset'),
+ 'BOOTPARAM_SOFTLOCKUP_PANIC':('y','a soft lockup panics and resets warm with pstore kept'),
+ 'DETECT_HUNG_TASK':('y','hung task check, 120 s from init.pocket.lockup.rc'),
+ 'BOOTPARAM_HUNG_TASK_PANIC':('y','a task stuck in D state for 120 s panics and resets warm with pstore kept'),
  'MEDIATEK_WATCHDOG':('y','adopt and ping mtk_wdt'),
  'MEDIATEK_SOLUTION':('y','drivers/misc/mediatek glue for the display and GPU port'),
  'MTK_PLATFORM':('"mt6771"','platform name the 4.14 MTK Makefiles expand into include paths'),
@@ -251,8 +255,9 @@ INTENTIONAL={
  'TRACE_GPU_MEM':'hidden symbol selected only by GPU drivers; no GPU driver yet',
  'CPU_FREQ':'v9 had no cpufreq; mediatek-cpufreq with fixed OPPs',
  'WATCHDOG_OPEN_TIMEOUT':'v9 used a 90 s deadline as a return timer; nothing in the ROM opens /dev/watchdog',
+ 'PSTORE_PMSG':'v9 kept pmsg off; logcat now goes to a 64 KiB pmsg zone inside the ramoops prefix',
  'FB':'v9 had no display; mtkfb (display port milestone 5) needs the fbdev core',
- 'MMC':'v9 had no MMC; the MMC core (no host driver) gives the SDIO exports stock wmt_drv links, as stock MMC=y',
+ 'MMC':'v9 had no MMC; the MMC core carries mtk-sd for the microSD slot and gives the SDIO exports stock wmt_drv links, as stock MMC=y',
 }
 
 def parse_config(text):

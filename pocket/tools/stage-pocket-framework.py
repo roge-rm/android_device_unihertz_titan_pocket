@@ -11,6 +11,10 @@ LightsService.setModes only resends a light when its level changes, so the charg
 doesn't blink on each battery update.
 PocketDisplayMode applies the display mode (mini mode) from its Settings.Global key and
 at systemReady goes normal or, with Keep after reboot, to the kept mode (MINI_MODE_CONTRACT.md).
+ActivityRecord.getOverrideOrientation goes through PocketRotation, the per-app rotation mode
+from Settings.Secure pocket_rotation_modes, started from WindowManagerService.systemReady.
+InputMethodManager sends Sym from the Pocket keyboard to the IME instead of opening the
+input method picker.
 """
 import pocket_paths
 import difflib
@@ -33,6 +37,10 @@ PWM = 'services/core/java/com/android/server/policy/PhoneWindowManager.java'
 PMS = 'services/core/java/com/android/server/power/PowerManagerService.java'
 BP = 'services/core/Android.bp'
 LIGHTS = 'services/core/java/com/android/server/lights/LightsService.java'
+ROTATION = 'services/core/java/com/android/server/wm/PocketRotation.java'
+ACTIVITY = 'services/core/java/com/android/server/wm/ActivityRecord.java'
+WMS = 'services/core/java/com/android/server/wm/WindowManagerService.java'
+IMM = 'core/java/android/view/inputmethod/InputMethodManager.java'
 
 
 def edit(text, old, new):
@@ -133,10 +141,38 @@ def main():
                '                if (brightnessLevel != mBrightnessLevel) mModesUpdate = true;\n'
                '                mBrightnessLevel = brightnessLevel;\n')
     files[LIGHTS] = (old, new)
-    assert not any((BASE / name).exists() for name in (HOOKS, TORCH, DISPLAY_MODE))
+    old = (BASE / ACTIVITY).read_text()
+    new = edit(old, '        return mAppCompatController.getOrientationPolicy()\n'
+               '                .overrideOrientationIfNeeded(candidateOrientation);\n',
+               '        // Titan Pocket: the per-app rotation mode, if one is set.\n'
+               '        return PocketRotation.apply(packageName, mUserId, mAppCompatController\n'
+               '                .getOrientationPolicy().overrideOrientationIfNeeded(candidateOrientation));\n')
+    files[ACTIVITY] = (old, new)
+    old = (BASE / WMS).read_text()
+    new = edit(old, '        UiThread.getHandler().post(mSettingsObserver::loadSettings);\n',
+               '        UiThread.getHandler().post(mSettingsObserver::loadSettings);\n'
+               '        PocketRotation.start(mContext, this);\n')
+    files[WMS] = (old, new)
+    old = (BASE / IMM).read_text()
+    new = edit(old, '                            && keyEvent.getKeyCode() == KeyEvent.KEYCODE_SYM\n'
+               '                            && keyEvent.getRepeatCount() == 0) {\n',
+               '                            && keyEvent.getKeyCode() == KeyEvent.KEYCODE_SYM\n'
+               '                            && keyEvent.getRepeatCount() == 0\n'
+               '                            && !isPocketKeyboard(keyEvent)) {\n')
+    new = edit(new, '    /**\n     * Dispatches an input event to the IME.\n',
+               '    /** Titan Pocket keyboard: Sym goes to the IME, for its symbols page. */\n'
+               '    private static boolean isPocketKeyboard(KeyEvent event) {\n'
+               '        final android.view.InputDevice device = event.getDevice();\n'
+               '        return device != null && !device.isVirtual()\n'
+               '                && "aw9523-key".equals(device.getName());\n'
+               '    }\n\n'
+               '    /**\n     * Dispatches an input event to the IME.\n')
+    files[IMM] = (old, new)
+    assert not any((BASE / name).exists() for name in (HOOKS, TORCH, DISPLAY_MODE, ROTATION))
     files[HOOKS] = ('', (pocket_paths.INPUT_PACKAGE / 'framework/PocketKeyHooks.java').read_text())
     files[TORCH] = ('', (pocket_paths.INPUT_PACKAGE / 'framework/PocketTorch.java').read_text())
     files[DISPLAY_MODE] = ('', (pocket_paths.INPUT_PACKAGE / 'framework/PocketDisplayMode.java').read_text())
+    files[ROTATION] = ('', (pocket_paths.INPUT_PACKAGE / 'framework/PocketRotation.java').read_text())
 
     diff, hashes = [], {}
     for name, (old, new) in files.items():

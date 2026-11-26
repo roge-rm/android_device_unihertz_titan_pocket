@@ -18,6 +18,11 @@ The audio HAL interface also opens IBluetoothAudioProviderFactory/sysbta in plac
 system-side Bluetooth audio HAL in device/unihertz/titan_pocket/bluetooth-audio
 (AUDIO_PORT.md). Same change as TrebleDroid's "audio_hal_interface: Optionally use
 sysbta HAL".
+
+The controller can also send a second Command Complete for LE_SET_ADVERTISING_ENABLE (0x200a),
+which arrives while the HCI layer waits for the next command (LE_SET_RANDOM_ADDRESS, LE_SET_SCAN_ENABLE)
+or with nothing waiting, and the gd HCI layer aborts. Patch 0010 drops a 0x200a Command Complete
+or Status that doesn't match the waiting command, with a warning. Other opcodes still abort.
 """
 import pocket_paths
 import difflib
@@ -31,6 +36,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 BASE = pocket_paths.platform_source() / 'packages/modules/Bluetooth'
 PATCH = ROOT / 'patches/android/0006-bluetooth-skip-erroneous-data-reporting.patch'
+HCI_PATCH = ROOT / 'patches/android/0010-bluetooth-drop-stray-adv-enable-complete.patch'
+HCI_LAYER = 'system/gd/hci/hci_layer.cc'
 OUTPUT = ROOT / 'artifacts/build-overrides/Bluetooth'
 CONTROLLER = 'system/gd/hci/controller_impl.cc'
 AUDIO = 'system/audio_hal_interface/'
@@ -85,6 +92,53 @@ def sysbta():
     return files
 
 
+def hci_layer():
+    """Drop a Command Complete or Status for LE_SET_ADVERTISING_ENABLE that matches no waiting command."""
+    old = (BASE / HCI_LAYER).read_text()
+    new = edit(old, '    bool is_status = logging_id == "status";\n\n'
+               '    log::assert_that(!command_queue_.empty(), "Unexpected {} event with OpCode {}", logging_id,\n',
+               '    bool is_status = logging_id == "status";\n\n'
+               '    // MT6771 connsys can send a second Command Complete for LE_SET_ADVERTISING_ENABLE.\n'
+               '    // Each command takes the first matching response, so a later one is dropped.\n'
+               '    if (op_code == OpCode::LE_SET_ADVERTISING_ENABLE &&\n'
+               '        (command_queue_.empty() || waiting_command_ != op_code)) {\n'
+               '      log::warn("Dropping unexpected {} event with OpCode {} while waiting for {}", logging_id,\n'
+               '                OpCodeText(op_code), OpCodeText(waiting_command_));\n'
+               '      send_next_command();\n'
+               '      return;\n'
+               '    }\n'
+               '    log::assert_that(!command_queue_.empty(), "Unexpected {} event with OpCode {}", logging_id,\n')
+    for view in ['CommandCompleteView', 'CommandStatusView']:
+        block = ('        auto view = ' + view + '::Create(event);\n'
+                 '        log::assert_that(view.IsValid(), "assert failed: view.IsValid()");\n'
+                 '        auto op_code = view.GetCommandOpCode();\n')
+        new = edit(new, block, block +
+                   '        // Stray LE_SET_ADVERTISING_ENABLE response (MT6771 connsys), see handle_command_response.\n'
+                   '        if (op_code == OpCode::LE_SET_ADVERTISING_ENABLE) {\n'
+                   '          log::warn("Dropping {} event with OpCode {} without a waiting command",\n'
+                   '                    EventCodeText(event_code), OpCodeText(op_code));\n'
+                   '          return;\n'
+                   '        }\n')
+    return {HCI_LAYER: (old, new)}
+
+
+def write_patch(path, files):
+    diff = []
+    for name, (a, b) in files.items():
+        full = 'packages/modules/Bluetooth/' + name
+        diff += difflib.unified_diff(a.splitlines(True), b.splitlines(True), fromfile='a/' + full, tofile='b/' + full)
+    path.write_text(''.join(diff))
+    with tempfile.TemporaryDirectory(prefix='bluetooth-patch-') as tmp:
+        tree = Path(tmp)
+        for name, (a, b) in files.items():
+            p = tree / 'packages/modules/Bluetooth' / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(a)
+        subprocess.run(['patch', '--batch', '--fuzz=0', '-p1', '-d', tmp, '-i', str(path)], check=True, capture_output=True)
+        for name, (a, b) in files.items():
+            assert (tree / 'packages/modules/Bluetooth' / name).read_text() == b
+
+
 def main():
     old = (BASE / CONTROLLER).read_text()
     new = edit(old, 'static const std::string kPropertyRpaOffload = "bluetooth.core.le.rpa_offload";\n',
@@ -109,31 +163,22 @@ def main():
                '}\n')
     files = {CONTROLLER: (old, new)}
     files.update(sysbta())
-    diff, hashes = [], {}
-    for name, (a, b) in files.items():
+    hci = hci_layer()
+    hashes = {}
+    for name, (a, b) in {**files, **hci}.items():
         p = OUTPUT / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(b)
-        full = 'packages/modules/Bluetooth/' + name
-        diff += difflib.unified_diff(a.splitlines(True), b.splitlines(True), fromfile='a/' + full, tofile='b/' + full)
         hashes[name] = {'original': hashlib.sha256(a.encode()).hexdigest(), 'modified': hashlib.sha256(b.encode()).hexdigest()}
     for p in OUTPUT.rglob('*'):
-        if p.is_file() and str(p.relative_to(OUTPUT)) not in files:
+        if p.is_file() and str(p.relative_to(OUTPUT)) not in hashes:
             p.unlink()
-    PATCH.write_text(''.join(diff))
-    with tempfile.TemporaryDirectory(prefix='bluetooth-patch-') as tmp:
-        tree = Path(tmp)
-        for name, (a, b) in files.items():
-            p = tree / 'packages/modules/Bluetooth' / name
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(a)
-        subprocess.run(['patch', '--batch', '--fuzz=0', '-p1', '-d', tmp, '-i', str(PATCH)], check=True, capture_output=True)
-        for name, (a, b) in files.items():
-            assert (tree / 'packages/modules/Bluetooth' / name).read_text() == b
+    write_patch(PATCH, files)
+    write_patch(HCI_PATCH, hci)
     out = ROOT / 'evidence/connectivity/bluetooth-patch.json'
-    out.write_text(json.dumps({'files': hashes, 'patch': str(PATCH.relative_to(ROOT)), 'replay_exact': True,
-                               'shared_source_modified': False, 'runtime_tested': False}, indent=2) + '\n')
-    print('Bluetooth gd and sysbta patch replays exactly; shared source unchanged')
+    out.write_text(json.dumps({'files': hashes, 'patch': [str(PATCH.relative_to(ROOT)), str(HCI_PATCH.relative_to(ROOT))],
+                               'replay_exact': True, 'shared_source_modified': False, 'runtime_tested': False}, indent=2) + '\n')
+    print('Bluetooth gd, sysbta and HCI layer patches replay exactly; shared source unchanged')
 
 
 if __name__ == '__main__':

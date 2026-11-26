@@ -98,4 +98,18 @@
     <string name="height">Height</string>
     <string name="density">Density</string>
     <string name="custom_bad_number">Enter whole numbers</string>
+
+    <!-- Pocket Rotation -->
+    <string name="rotation_app_name">Pocket Rotation</string>
+    <!-- In RotationModes.MODES order. -->
+    <string-array name="rotation_mode_entries">
+        <item>Follow system</item>
+        <item>Auto-rotate</item>
+        <item>Portrait</item>
+        <item>Landscape</item>
+        <item>Reverse landscape</item>
+        <item>Force portrait</item>
+        <item>Force landscape</item>
+        <item>Force reverse landscape</item>
+    </string-array>
 </resources>

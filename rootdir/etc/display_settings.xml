@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<!-- Built-in panel follows app orientation requests in every display mode, also the large
+     square ones where sw >= 600 dp would turn ignoreOrientationRequest on.
+     identifier 1 names displays by port. The stock HWC is composer 2.1, with no display
+     identification, so SurfaceFlinger gives the panel port 0. -->
+<display-settings>
+    <config identifier="1" />
+    <display name="port:0" ignoreOrientationRequest="false" />
+</display-settings>

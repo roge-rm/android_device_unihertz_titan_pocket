@@ -67,4 +67,44 @@ std::vector<Output> Gesture::cancel() {
     return out;
 }
 
+Mode parseMode(const std::string& value) {
+    if (value == "1") return Mode::SCROLL;
+    if (value == "2") return Mode::CURSOR;
+    return Mode::NONE;
+}
+
+void encodeRecord(int32_t type, int32_t x, int32_t y, uint8_t out[kRecordBytes]) {
+    const int32_t values[3] = {type, x, y};
+    for (int i = 0; i < 3; i++) {
+        uint32_t v = static_cast<uint32_t>(values[i]);
+        for (int b = 0; b < 4; b++) out[i * 4 + b] = static_cast<uint8_t>(v >> (8 * b));
+    }
+}
+
+int32_t recordType(Output::Type type) {
+    switch (type) {
+        case Output::DOWN: return REC_DOWN;
+        case Output::MOVE: return REC_MOVE;
+        case Output::UP: return REC_UP;
+    }
+    return REC_UP;
+}
+
+int packageAppId(const std::string& packagesList, const std::string& name) {
+    size_t pos = 0;
+    while (pos < packagesList.size()) {
+        size_t end = packagesList.find('\n', pos);
+        if (end == std::string::npos) end = packagesList.size();
+        std::string line = packagesList.substr(pos, end - pos);
+        pos = end + 1;
+        if (line.compare(0, name.size() + 1, name + " ") != 0) continue;
+        size_t start = name.size() + 1;
+        size_t stop = line.find(' ', start);
+        std::string uid = line.substr(start, stop == std::string::npos ? std::string::npos : stop - start);
+        if (uid.empty() || uid.size() > 9 || uid.find_first_not_of("0123456789") != std::string::npos) return -1;
+        return std::stoi(uid) % 100000;
+    }
+    return -1;
+}
+
 }  // namespace pocketpad

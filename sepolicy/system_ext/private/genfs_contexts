@@ -49,3 +49,7 @@ genfscon sysfs /devices/platform/10010000.kp/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/battery/power_supply/battery/gauge_log u:object_r:sysfs_pocket_gauge_log:s0
 # RTC wake alarm, written by pocket_battlog during rests (init chowns it to system).
 genfscon sysfs /devices/platform/1000d000.pwrap/1000d000.pwrap:mt6358-pmic/mt6358-rtc/rtc/rtc0/wakealarm u:object_r:sysfs_pocket_wakealarm:s0
+# Written by init.pocket.lockup.rc; init may write proc_panic.
+genfscon proc /sys/kernel/panic_on_rcu_stall u:object_r:proc_panic:s0
+# microSD host on 5.10 (stock labels externdevice/mmc_host/mmc1 the same way).
+genfscon sysfs /devices/platform/11240000.msdc/mmc_host/mmc1 u:object_r:sysfs_devices_block:s0

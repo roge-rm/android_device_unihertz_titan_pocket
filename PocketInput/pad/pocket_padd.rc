@@ -1,14 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
-# Keyboard touchpad swipe scroll. The Pocket keyboard settings app sets
-# persist.sys.pocket.pad_scroll; it is unset (off) by default, as on stock.
+# Keyboard touchpad swipes. The Pocket keyboard settings app sets
+# persist.sys.pocket.pad_scroll: 1 scroll, 2 cursor, 0 off. It is unset (off)
+# by default, as on stock. The daemon reads the mode when it starts, so a
+# change restarts it.
 service pocket_padd /system_ext/bin/pocket_padd
     class late_start
     user system
     group input uhid
+    # Cursor mode sends drags to the Pocket IME here.
+    socket pocket_pad stream 0666 system system
     disabled
 
 on property:persist.sys.pocket.pad_scroll=1
-    start pocket_padd
+    restart pocket_padd
+
+on property:persist.sys.pocket.pad_scroll=2
+    restart pocket_padd
 
 on property:persist.sys.pocket.pad_scroll=0
     stop pocket_padd

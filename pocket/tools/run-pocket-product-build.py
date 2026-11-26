@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,9 +27,13 @@ TARGETS = {'nothing', 'systemimage', 'productimage', 'bootimage', 'recoveryimage
            'android.hardware.power-service.pocket', 'powerhint.pocket.json',
            'system_ext_sepolicy.cil',
            # The framework hook (services.jar) and the Pocket keyboard app, alone.
-           'services', 'PocketInputSettings',
+           'services', 'PocketInputSettings', 'libbluetooth_gd',
+           # Pad daemon, the IME with its Pocket runtime and the policy neverallow check, alone.
+           'pocket_padd', 'LatinIME', 'sepolicy_neverallows',
            # Recovery ramdisk alone, for tools/package-pocket-recovery.py.
-           'out/target/product/titan_pocket/ramdisk-recovery.img'}
+           'out/target/product/titan_pocket/ramdisk-recovery.img',
+           # system build.prop alone, to check its date is fresh.
+           'system-build.prop'}
 
 
 def digest(path):
@@ -108,8 +113,22 @@ def main():
     if digest(SHARED / compat['file']) != compat['original_sha256'] or digest(override) != compat['override_sha256']:
         raise SystemExit('30.0.compat.cil override is stale; run tools/stage-pocket-sepolicy-compat.py')
     additions += ['--ro-bind', str(override), str(view / compat['file'])]
+    # build-manifest.xml runs `repo manifest`, which rewrites this cache when it is older than
+    # manifests.git/config. A writable copy (mtime kept, so staleness still shows) lets it.
+    repo_json = SHARED / '.repo/manifests.git/.repo_config.json'
+    if repo_json.is_file():
+        repo_copy = Path(mappings[str(BULK / 'tmp')]) / 'repo_config.json'
+        shutil.copy2(repo_json, repo_copy)
+        additions += ['--bind', str(repo_copy), str(view / '.repo/manifests.git/.repo_config.json')]
     at = command.index('--chdir')
     command[at:at] = additions
+    # build.prop rules take build_date.txt order-only, so an incremental build keeps the last
+    # ro.build.date.utc and the OTA's post-timestamp. Removing every partition's generated
+    # build.prop makes each build write them again with this build's date.
+    out = Path(mappings[str(BULK / 'out')])
+    for prop in sorted(out.glob('soong/.intermediates/build/soong/*build.prop/*/build.prop')) + \
+            [out / 'target/product/titan_pocket/vendor/build.prop']:
+        prop.unlink(missing_ok=True)
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
     log = BULK / 'logs' / (stamp + '-real-product.log')
     print('Engineering product log: ' + str(log), flush=True)

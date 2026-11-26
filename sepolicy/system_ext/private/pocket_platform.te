@@ -27,3 +27,6 @@ set_prop({ system_server system_app }, pocket_agui_extmodule_prop)
 # carries on without the image. Only the accesses seen in the permissive boots (evidence/power/trial-p13-20261111).
 dontaudit secure_element system_data_file:dir { create add_name remove_name };
 dontaudit secure_element system_data_file:file { create open write setattr rename unlink };
+
+# sys.pocket.usb_bound: init.pocket.usb.rc's once-per-switch guard for the ffs MTP/PTP bind. Only init sets it.
+system_internal_prop(pocket_usb_bound_prop)

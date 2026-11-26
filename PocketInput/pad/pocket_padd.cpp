@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-// Swipe scroll for the keyboard touchpad. Reads the mtk-pad evdev node and
-// sends one-finger drags through a uinput touchscreen on the internal display.
-// InputReader keeps the real pad disabled (see mtk-pad.idc), so nothing else
-// acts on its events. init starts this only while persist.sys.pocket.pad_scroll=1.
+// Swipes for the keyboard touchpad. Reads the mtk-pad evdev node. InputReader
+// keeps the real pad disabled (see mtk-pad.idc), so nothing else acts on its
+// events. init starts this while persist.sys.pocket.pad_scroll is 1 or 2.
+//
+// 1, scroll: one-finger drags go out through a uinput touchscreen on the
+// internal display.
+// 2, cursor: drags go to the Pocket IME (LatinIME) over the init socket
+// /dev/socket/pocket_pad as records from pad_gesture.h. Only a peer with the
+// IME's app id is kept; the IME moves the cursor when an editor has focus.
 //
 // It also publishes sys.pocket.pad_guard: "drag START" while a drag is live,
 // "lift START END" after it and empty when idle at start and exit. Times are
-// CLOCK_MONOTONIC milliseconds, the clock of SystemClock.uptimeMillis. The Pocket IME runtime reads it to drop letter
-// keys during and just after a drag.
+// CLOCK_MONOTONIC milliseconds, the clock of SystemClock.uptimeMillis. The
+// framework key hook reads it to drop letter keys during and just after a drag.
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -16,6 +21,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -23,8 +29,10 @@
 #include <cstring>
 #include <string>
 
+#include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/properties.h>
+#include <cutils/sockets.h>
 
 #include "pad_gesture.h"
 
@@ -33,6 +41,9 @@ namespace {
 constexpr const char* kPadName = "mtk-pad";
 constexpr const char* kVirtualName = "pocket-pad-scroll";
 constexpr const char* kGuardProp = "sys.pocket.pad_guard";
+constexpr const char* kModeProp = "persist.sys.pocket.pad_scroll";
+constexpr const char* kSocketName = "pocket_pad";
+constexpr const char* kImePackage = "com.android.inputmethod.latin";
 
 volatile sig_atomic_t gStop = 0;
 
@@ -122,7 +133,51 @@ void emit(int fd, int type, int code, int value) {
     if (write(fd, &ev, sizeof(ev)) != sizeof(ev)) PLOG(WARNING) << "uinput write";
 }
 
-void send(int fd, const std::vector<pocketpad::Output>& out) {
+// Where drags go: the uinput touchscreen (scroll) or the IME client (cursor).
+struct Sink {
+    int uinput = -1;
+    int client = -1;
+    pocketpad::Geometry geo;
+};
+
+void closeClient(Sink& sink) {
+    if (sink.client >= 0) close(sink.client);
+    sink.client = -1;
+}
+
+bool writeRecord(Sink& sink, int32_t type, int32_t x, int32_t y) {
+    if (sink.client < 0) return false;
+    uint8_t buf[pocketpad::kRecordBytes];
+    pocketpad::encodeRecord(type, x, y, buf);
+    if (::send(sink.client, buf, sizeof(buf), MSG_NOSIGNAL | MSG_DONTWAIT) == sizeof(buf)) return true;
+    // A full buffer means the IME isn't reading; drop it, it reconnects.
+    PLOG(WARNING) << "IME client write";
+    closeClient(sink);
+    return false;
+}
+
+// Keeps a new connection only from the IME's app id, and sends it the pad size.
+void acceptClient(int listener, Sink& sink) {
+    int fd = accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
+    if (fd < 0) return;
+    ucred cred{};
+    socklen_t len = sizeof(cred);
+    std::string list;
+    int appId = -1;
+    if (android::base::ReadFileToString("/data/system/packages.list", &list))
+        appId = pocketpad::packageAppId(list, kImePackage);
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0 || appId < 0 ||
+        static_cast<int>(cred.uid % 100000) != appId) {
+        LOG(WARNING) << "Refused pad client uid " << cred.uid;
+        close(fd);
+        return;
+    }
+    closeClient(sink);
+    sink.client = fd;
+    writeRecord(sink, pocketpad::REC_SIZE, sink.geo.padWidth, sink.geo.padHeight);
+}
+
+void sendTouch(int fd, const std::vector<pocketpad::Output>& out) {
     static int trackingId = 0;
     for (const auto& o : out) {
         emit(fd, EV_ABS, ABS_MT_SLOT, 0);
@@ -141,23 +196,39 @@ void send(int fd, const std::vector<pocketpad::Output>& out) {
             emit(fd, EV_ABS, ABS_Y, o.y);
         }
         emit(fd, EV_SYN, SYN_REPORT, 0);
+    }
+}
+
+void send(Sink& sink, const std::vector<pocketpad::Output>& out) {
+    if (sink.uinput >= 0) sendTouch(sink.uinput, out);
+    for (const auto& o : out) {
+        if (sink.uinput < 0) writeRecord(sink, pocketpad::recordType(o.type), o.x, o.y);
         if (o.type == pocketpad::Output::DOWN) guardDrag();
         if (o.type == pocketpad::Output::UP) guardLift();
     }
 }
 
 // Reads protocol A frames from the pad until it goes away or we're stopped.
-void run(int pad, int out, pocketpad::Gesture& gesture) {
+// listener is the init socket in cursor mode, else -1.
+void run(int pad, int listener, Sink& out, pocketpad::Gesture& gesture) {
     pocketpad::FingerTracker finger;
     bool dropping = false;
     int x = 0, y = 0;
     input_event events[64];
     while (!gStop) {
-        pollfd p{pad, POLLIN, 0};
-        int ready = poll(&p, 1, 500);
+        const int polledClient = out.client;
+        pollfd p[3] = {{pad, POLLIN, 0}, {listener, POLLIN, 0}, {polledClient, POLLIN, 0}};
+        int ready = poll(p, 3, 500);
         if (ready < 0 && errno == EINTR) continue;
-        if (ready < 0 || (p.revents & (POLLERR | POLLHUP | POLLNVAL))) return;
-        if (ready == 0) continue;
+        if (ready < 0 || (p[0].revents & (POLLERR | POLLHUP | POLLNVAL))) return;
+        if (p[1].revents & POLLIN) acceptClient(listener, out);
+        // A client accepted in this wakeup was not polled, so leave it for the next one.
+        if (out.client == polledClient && (p[2].revents & (POLLIN | POLLERR | POLLHUP))) {
+            // The IME never writes, so this is a hangup.
+            char ignored[16];
+            if (read(out.client, ignored, sizeof(ignored)) <= 0) closeClient(out);
+        }
+        if (!(p[0].revents & POLLIN)) continue;
         ssize_t n = read(pad, events, sizeof(events));
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
         if (n <= 0) return;
@@ -197,30 +268,49 @@ void run(int pad, int out, pocketpad::Gesture& gesture) {
 
 }  // namespace
 
+// Logs once, then waits so init doesn't restart us in a loop.
+void idle(const char* why) {
+    LOG(ERROR) << why << ", pocket_padd is idle";
+    while (!gStop) sleep(3600);
+}
+
 int main() {
     signal(SIGTERM, onSignal);
     signal(SIGINT, onSignal);
+    signal(SIGPIPE, SIG_IGN);
     android::base::SetProperty(kGuardProp, "");
+    pocketpad::Mode mode = pocketpad::parseMode(android::base::GetProperty(kModeProp, ""));
+    int listener = -1;
+    if (mode == pocketpad::Mode::NONE) {
+        idle("No pad mode set");
+    } else if (mode == pocketpad::Mode::CURSOR) {
+        listener = android_get_control_socket(kSocketName);
+        if (listener < 0 || listen(listener, 2) != 0) idle("No pocket_pad socket");
+        else LOG(INFO) << "Cursor mode";
+    }
     while (!gStop) {
-        pocketpad::Geometry geo;
-        int pad = openPad(&geo);
+        Sink out;
+        int pad = openPad(&out.geo);
         if (pad < 0) {
             sleep(2);
             continue;
         }
-        int out = openVirtual(geo);
-        if (out < 0) {
-            close(pad);
-            // Nothing to retry quickly: log once, then wait so init doesn't restart us in a loop.
-            LOG(ERROR) << "No virtual touchscreen, pocket_padd is idle";
-            while (!gStop) sleep(3600);
-            break;
+        if (mode == pocketpad::Mode::SCROLL) {
+            out.uinput = openVirtual(out.geo);
+            if (out.uinput < 0) {
+                close(pad);
+                idle("No virtual touchscreen");
+                break;
+            }
         }
-        pocketpad::Gesture gesture(geo);
-        run(pad, out, gesture);
+        pocketpad::Gesture gesture(out.geo);
+        run(pad, listener, out, gesture);
         send(out, gesture.cancel());
-        ioctl(out, UI_DEV_DESTROY);
-        close(out);
+        if (out.uinput >= 0) {
+            ioctl(out.uinput, UI_DEV_DESTROY);
+            close(out.uinput);
+        }
+        closeClient(out);
         close(pad);
         if (!gStop) LOG(WARNING) << "Lost " << kPadName << ", looking again";
     }

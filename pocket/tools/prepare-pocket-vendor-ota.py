@@ -3,7 +3,7 @@
 """Make the vendor overlay payload that OTAs apply to the phone's vendor partition.
 
 Compares the May 2024 stock vendor image, and every earlier overlay built on it, with the
-overlay image (v14) file by file and writes pocket_vendor_overlay.zip with:
+overlay image (v16) file by file and writes pocket_vendor_overlay.zip with:
   manifest.txt   one line per changed path, read by device ota/pocket_vendor.sh
   manifest.json  the same with sizes and the write plan, for the host tools
   files/PATH     files that are wholly ours (added files and the kernel modules we build)
@@ -47,7 +47,7 @@ CK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CK)
 TEED = OV.teed_tool()
 
-VERSION = 'v14'
+VERSION = 'v16'
 FSTAB_PATH = '/etc/fstab.mt6771'
 ENCRYPTED_SINCE = 'v13'
 BASE_IMAGE = OV.STOCK_VENDOR_MAY

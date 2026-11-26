@@ -1,0 +1,44 @@
+--- a/packages/modules/Bluetooth/system/gd/hci/hci_layer.cc
++++ b/packages/modules/Bluetooth/system/gd/hci/hci_layer.cc
+@@ -240,6 +240,15 @@
+     }
+     bool is_status = logging_id == "status";
+ 
++    // MT6771 connsys can send a second Command Complete for LE_SET_ADVERTISING_ENABLE.
++    // Each command takes the first matching response, so a later one is dropped.
++    if (op_code == OpCode::LE_SET_ADVERTISING_ENABLE &&
++        (command_queue_.empty() || waiting_command_ != op_code)) {
++      log::warn("Dropping unexpected {} event with OpCode {} while waiting for {}", logging_id,
++                OpCodeText(op_code), OpCodeText(waiting_command_));
++      send_next_command();
++      return;
++    }
+     log::assert_that(!command_queue_.empty(), "Unexpected {} event with OpCode {}", logging_id,
+                      OpCodeText(op_code));
+     if (waiting_command_ == OpCode::CONTROLLER_DEBUG_INFO &&
+@@ -464,6 +473,12 @@
+         auto view = CommandCompleteView::Create(event);
+         log::assert_that(view.IsValid(), "assert failed: view.IsValid()");
+         auto op_code = view.GetCommandOpCode();
++        // Stray LE_SET_ADVERTISING_ENABLE response (MT6771 connsys), see handle_command_response.
++        if (op_code == OpCode::LE_SET_ADVERTISING_ENABLE) {
++          log::warn("Dropping {} event with OpCode {} without a waiting command",
++                    EventCodeText(event_code), OpCodeText(op_code));
++          return;
++        }
+         log::assert_that(op_code == OpCode::NONE,
+                          "Received {} event with OpCode {} without a waiting command(is the HAL "
+                          "sending commands, but not handling the events?)",
+@@ -473,6 +488,12 @@
+         auto view = CommandStatusView::Create(event);
+         log::assert_that(view.IsValid(), "assert failed: view.IsValid()");
+         auto op_code = view.GetCommandOpCode();
++        // Stray LE_SET_ADVERTISING_ENABLE response (MT6771 connsys), see handle_command_response.
++        if (op_code == OpCode::LE_SET_ADVERTISING_ENABLE) {
++          log::warn("Dropping {} event with OpCode {} without a waiting command",
++                    EventCodeText(event_code), OpCodeText(op_code));
++          return;
++        }
+         log::assert_that(op_code == OpCode::NONE,
+                          "Received {} event with OpCode {} without a waiting command(is the HAL "
+                          "sending commands, but not handling the events?)",

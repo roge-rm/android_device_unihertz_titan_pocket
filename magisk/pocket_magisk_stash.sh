@@ -21,10 +21,14 @@ SVC=/data/adb/service.d/pocket_magisk_stash.sh
 PIDF=/data/adb/pocket_magisk_stash.pid
 LOG=/data/adb/pocket_magisk_stash.log
 SELF=/system_ext/bin/pocket-magisk-stash
+ERRF=/data/adb/pocket_magisk_stash.err	# last die message, for the failure notification
 POLL_S=300	# poll interval when inotifyd is missing or the folder isn't there yet
 
 say() { echo "pocket-magisk-stash: $*"; }
-die() { say "$*" >&2; exit 1; }
+die() { say "$*" >&2; echo "$*" > "$ERRF" 2>/dev/null; exit 1; }
+
+# One fixed tag, so each notification replaces the last. Never stops the stash.
+notify() { cmd notification post -t "$1" pocket_magisk_stash "$2" >/dev/null 2>&1 || true; }
 
 need_root() {
   [ "$(id -u)" = 0 ] || die "run this with su"
@@ -121,18 +125,53 @@ stash() {
 # Stash a finished download once. A zip still being written fails unzip, as its central
 # directory is at the end, and is tried again on its next close.
 stash_download() {
-  local f=$1 s
+  local f=$1 s t fp now why meta
   case "$f" in *.zip) ;; *) return ;; esac
   [ -f "$f" ] || return
   # Wait for the size to settle.
   s=$(size_of "$f")
   sleep 10
   [ -f "$f" ] && [ "$(size_of "$f")" = "$s" ] || return
+  # The Updater keeps the zip after installing it. Skip the running build or an older one and
+  # drop its stash. Test builds all share one fingerprint, so the same fingerprint only counts as
+  # the running build when the date matches too (or the zip has no date).
+  meta=$(unzip -p "$f" META-INF/com/android/metadata 2>/dev/null)
+  t=$(echo "$meta" | sed -n 's/^post-timestamp=//p')
+  fp=$(echo "$meta" | sed -n 's/^post-build=//p')
+  now=$(getprop ro.build.date.utc)
+  why=
+  case "$t" in
+    ""|*[!0-9]*)
+      [ -n "$fp" ] && [ "$fp" = "$(getprop ro.build.fingerprint)" ] && why="it is this build ($fp)" ;;
+    *)
+      case "$now" in ""|*[!0-9]*) now= ;; esac
+      if [ -n "$now" ] && [ "$t" -lt "$now" ]; then
+        why="it is older than this build ($t < $now)"
+      elif [ "$t" = "$now" ] && [ "$fp" = "$(getprop ro.build.fingerprint)" ]; then
+        why="it is this build ($fp, $t)"
+      fi ;;
+  esac
+  if [ -n "$why" ]; then
+    # Once per zip, so polling doesn't fill the log.
+    [ "$LAST_SKIP" = "$f $s" ] || say "$(date) skipping $f: $why"
+    LAST_SKIP="$f $s"
+    case "$(cat "$STASH/zip" 2>/dev/null)" in "$(basename "$f") "*)
+      rm -rf "$STASH" && say "dropped the stash for $(basename "$f")" ;;
+    esac
+    return
+  fi
   [ "$(cat "$STASH/zip" 2>/dev/null)" = "$(basename "$f") $s $(stat -c %Y "$f")" ] &&
     [ -f "$STASH/source.sha256" ] && return
   unzip -l "$f" boot.img >/dev/null 2>&1 || { say "$f is not a whole zip yet"; return; }
   say "$(date) stashing $f"
-  ( stash "$f" )
+  notify "Keeping root through the update" "Wait for this to finish before you tap Install"
+  rm -f "$ERRF"
+  if ( stash "$f" ); then
+    notify "Root is ready for the update" "You can tap Install now"
+  else
+    notify "Root won't be kept" "Installing this update removes root. Patch boot again in Magisk afterwards.$(
+      [ -s "$ERRF" ] && echo " ($(cat "$ERRF"))")"
+  fi
 }
 
 watch() {

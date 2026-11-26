@@ -34,8 +34,9 @@
     },
     {
       "id": "swipe_cursor_control",
-      "status": "planned",
-      "goal": "Configurable cursor movement with clear separation from scrolling and safeguards for normal typing, focus and IME compatibility"
+      "status": "written_not_device_tested",
+      "goal": "Configurable cursor movement with clear separation from scrolling and safeguards for normal typing, focus and IME compatibility",
+      "route": "pocket_padd cursor mode (persist.sys.pocket.pad_scroll=2) sends pad drags over /dev/socket/pocket_pad to the Pocket LatinIME, which moves the cursor only with an editor focused; see TOUCHPAD_PORT.md"
     },
     {
       "id": "configurable_shortcuts",

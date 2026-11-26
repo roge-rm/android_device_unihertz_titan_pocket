@@ -8,15 +8,17 @@
      static final String TAG = LatinIME.class.getSimpleName();
      private static final boolean TRACE = false;
  
-@@ -614,6 +615,7 @@
+@@ -614,6 +615,9 @@
          mDisplayContext = getDisplayContext();
          KeyboardSwitcher.init(this);
          super.onCreate();
 +        mPocketInput = new org.lineageos.pocketinput.PocketInputRuntime(this);
++        mPocketInput.setSymbolsPage(() -> mKeyboardSwitcher.onToggleKeyboard(
++                KeyboardSwitcher.KeyboardSwitchState.SYMBOLS_SHIFTED));
  
          mHandler.onCreate();
  
-@@ -777,6 +779,7 @@
+@@ -777,6 +781,7 @@
  
      @Override
      public void onDestroy() {
@@ -24,7 +26,7 @@
          mDictionaryFacilitator.closeDictionaries();
          mSettings.onDestroy();
          unregisterReceiver(mHideSoftInputReceiver);
-@@ -891,6 +894,7 @@
+@@ -891,6 +896,7 @@
  
      @Override
      public void onStartInput(final EditorInfo editorInfo, final boolean restarting) {
@@ -32,7 +34,7 @@
          mHandler.onStartInput(editorInfo, restarting);
      }
  
-@@ -910,6 +914,7 @@
+@@ -910,6 +916,7 @@
  
      @Override
      public void onFinishInput() {
@@ -40,22 +42,47 @@
          mHandler.onFinishInput();
      }
  
-@@ -1881,6 +1886,7 @@
+@@ -1879,13 +1886,23 @@
+     }
+ 
      // Hooks for hardware keyboard
++    private void showPocketCapsLock() {
++        final boolean shown = mKeyboardSwitcher.getKeyboardShiftMode()
++                == WordComposer.CAPS_MODE_MANUAL_SHIFT_LOCKED;
++        if (shown == mPocketInput.capsLocked()) return;
++        final int autoCaps = getCurrentAutoCapsState();
++        final int recapitalize = getCurrentRecapitalizeState();
++        mKeyboardSwitcher.onPressKey(Constants.CODE_CAPSLOCK, true, autoCaps, recapitalize);
++        mKeyboardSwitcher.onReleaseKey(Constants.CODE_CAPSLOCK, false, autoCaps, recapitalize);
++    }
++
      @Override
      public boolean onKeyDown(final int keyCode, final KeyEvent keyEvent) {
 +        if (mPocketInput != null && mPocketInput.onKeyDown(keyEvent)) return true;
          if (mEmojiAltPhysicalKeyDetector == null) {
              mEmojiAltPhysicalKeyDetector = new EmojiAltPhysicalKeyDetector(
                      getApplicationContext().getResources());
-@@ -1906,6 +1912,7 @@
+         }
+-        mEmojiAltPhysicalKeyDetector.onKeyDown(keyEvent);
+         if (!ProductionFlags.IS_HARDWARE_KEYBOARD_SUPPORTED) {
+             return super.onKeyDown(keyCode, keyEvent);
+         }
+@@ -1906,11 +1923,14 @@
  
      @Override
      public boolean onKeyUp(final int keyCode, final KeyEvent keyEvent) {
-+        if (mPocketInput != null && mPocketInput.onKeyUp(keyEvent)) return true;
++        if (mPocketInput != null && mPocketInput.onKeyUp(keyEvent)) {
++            if (mPocketInput.takeCapsLockChange()) showPocketCapsLock();
++            return true;
++        }
          if (mEmojiAltPhysicalKeyDetector == null) {
              mEmojiAltPhysicalKeyDetector = new EmojiAltPhysicalKeyDetector(
                      getApplicationContext().getResources());
+         }
+-        mEmojiAltPhysicalKeyDetector.onKeyUp(keyEvent);
+         if (!ProductionFlags.IS_HARDWARE_KEYBOARD_SUPPORTED) {
+             return super.onKeyUp(keyCode, keyEvent);
+         }
 --- a/packages/inputmethods/LatinIME/java/Android.bp
 +++ b/packages/inputmethods/LatinIME/java/Android.bp
 @@ -41,6 +41,7 @@

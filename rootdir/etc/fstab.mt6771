@@ -15,5 +15,5 @@ vendor /vendor ext4 ro wait,logical,first_stage_mount,avb
 /dev/block/by-name/nvcfg /mnt/vendor/nvcfg ext4 noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc wait,check
 /dev/block/by-name/persist /mnt/vendor/persist ext4 noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc wait,check
 /dev/block/by-name/apd /mnt/vendor/apd ext4 noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc wait,check
-/devices/platform/externdevice* auto auto defaults voldmanaged=sdcard1:auto,encryptable=userdata
+/devices/platform/11240000.msdc/mmc_host* auto auto defaults voldmanaged=sdcard1:auto,encryptable=userdata
 /devices/platform/usb3_xhci* auto vfat defaults voldmanaged=usbotg:auto

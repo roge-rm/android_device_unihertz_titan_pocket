@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-# Keyboard touchpad swipe scroll (packages/PocketInput/pad). Reads the mtk-pad
-# evdev node and sends drags through a uinput touchscreen.
-type pocket_padd, domain, coredomain;
+# Keyboard touchpad swipes (packages/PocketInput/pad). Reads the mtk-pad evdev
+# node and sends drags through a uinput touchscreen (scroll) or to the Pocket
+# IME over /dev/socket/pocket_pad (cursor).
+# mlstrustedsubject: the IME is an app with MLS categories and connects to it.
+type pocket_padd, domain, coredomain, mlstrustedsubject;
 type pocket_padd_exec, system_file_type, exec_type, file_type;
 init_daemon_domain(pocket_padd)
 
@@ -15,3 +17,14 @@ allow pocket_padd uhid_device:chr_file rw_file_perms;
 system_internal_prop(pocket_pad_guard_prop)
 set_prop(pocket_padd, pocket_pad_guard_prop)
 get_prop(system_server, pocket_pad_guard_prop)
+
+# Its mode, persist.sys.pocket.pad_scroll.
+get_prop(pocket_padd, system_prop)
+
+# Cursor mode socket. Any app may connect; the daemon keeps only the IME's app
+# id from packages.list (SO_PEERCRED) and drops the rest.
+type pocket_pad_socket, file_type, coredomain_socket, mlstrustedobject;
+allow pocket_padd self:unix_stream_socket { accept listen getopt };
+allow pocket_padd system_data_file:dir search;
+allow pocket_padd packages_list_file:file r_file_perms;
+unix_socket_connect(untrusted_app_all, pocket_pad, pocket_padd)
